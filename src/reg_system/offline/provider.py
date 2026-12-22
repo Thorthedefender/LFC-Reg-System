@@ -11,30 +11,36 @@ ACTION="reg.badge.checkin"
 
 
 class OfflineAdmission:
-    def __init__(self,store,staff,staff_client,badges,sign_key,*,clock):
-        if store.config.profile!="test":raise DomainError("OFFLINE_TEST_REQUIRED")
+    def __init__(self,store,staff,staff_client,badges,sign_key,*,clock,client="staff"):
+        if store.config.profile!="test" or client not in ("staff","android-staff"):raise DomainError("OFFLINE_TEST_REQUIRED")
+        self.client=client
         self.store,self.staff,self.staff_client,self.badges,self.key,self.clock=store,staff,staff_client,badges,sign_key,clock
         self.repo=RegRepository(store)
 
     def now(self):return int(self.clock())
     def timestamp(self):return format_timestamp(datetime.fromtimestamp(self.now(),tz=timezone.utc))
 
+    def _device(self,db,device):
+        return db.execute("SELECT d.actor_id,d.org_id,d.event_id,d.active,coalesce(c.client,'staff') FROM offline_devices d LEFT JOIN offline_device_clients c ON c.device_id=d.id WHERE d.id=?",(device,)).fetchone()
+
     def enroll(self,token,scope,device):
         parse_id(device);p=self.staff.proof(token);self.staff.require(p,scope,scope.event_id,ACTION)
         with self.store.transaction() as db:
-            old=db.execute("SELECT actor_id,org_id,event_id,active FROM offline_devices WHERE id=?",(device,)).fetchone()
-            if old:return "enrolled" if old==(p.actor_id,scope.org_id,scope.event_id,1) else "denied"
+            old=self._device(db,device)
+            if old:return "enrolled" if old==(p.actor_id,scope.org_id,scope.event_id,1,self.client) else "denied"
             db.execute("INSERT INTO offline_devices VALUES(?,?,?,?,1)",(device,p.actor_id,scope.org_id,scope.event_id))
+            db.execute("INSERT INTO offline_device_clients VALUES(?,?)",(device,self.client))
             return "enrolled"
 
     def issue(self,token,scope,device,ttl):
         p=self.staff.proof(token);self.staff.require(p,scope,scope.event_id,ACTION)
         if type(ttl) is not int or not 1<=ttl<=28800:raise DomainError("OFFLINE_LEASE_INVALID")
+        if self._device(self.store.connection,device)!=(p.actor_id,scope.org_id,scope.event_id,1,self.client):raise DomainError("OFFLINE_DEVICE_DENIED")
         if self.repo.refresh_event(scope,self.staff_client,self.timestamp()) not in ("created","refreshed"):
             raise DomainError("OFFLINE_EVENT_UNAVAILABLE")
         with self.store.transaction() as db:
-            row=db.execute("SELECT actor_id,org_id,event_id,active FROM offline_devices WHERE id=?",(device,)).fetchone()
-            if row!=(p.actor_id,scope.org_id,scope.event_id,1):raise DomainError("OFFLINE_DEVICE_DENIED")
+            row=self._device(db,device)
+            if row!=(p.actor_id,scope.org_id,scope.event_id,1,self.client):raise DomainError("OFFLINE_DEVICE_DENIED")
             event=db.execute("SELECT starts_at,ends_at,state FROM event_refs WHERE org_id=? AND event_id=?",(scope.org_id,scope.event_id)).fetchone()
             now=self.now()
             if not event or event[2]!="published" or not int(parse_timestamp(event[0]).timestamp())<=now<int(parse_timestamp(event[1]).timestamp()):
@@ -55,6 +61,8 @@ class OfflineAdmission:
     def revoke(self,token,scope,device):
         p=self.staff.proof(token);self.staff.require(p,scope,scope.event_id,ACTION)
         with self.store.transaction() as db:
+            row=self._device(db,device)
+            if not row or (row[0],row[1],row[2],row[4])!=(p.actor_id,scope.org_id,scope.event_id,self.client):return "denied"
             changed=db.execute("UPDATE offline_devices SET active=0 WHERE id=? AND actor_id=? AND org_id=? AND event_id=?",(device,p.actor_id,scope.org_id,scope.event_id))
             if changed.rowcount!=1:return "denied"
             db.execute("UPDATE offline_leases SET revoked=1 WHERE device_id=?",(device,))
@@ -76,6 +84,9 @@ class SyncAdapter:
         if (lease.scope.actor_id,lease.scope.device_id)!=(p.actor_id,self.device) or op.action!=ACTION:
             return SyncOutcome(op.id,"rejected","RESOURCE_DENIED",None)
         owner.staff.require(p,scope,op.resource_id,ACTION)
+        enrolled=owner._device(owner.store.connection,self.device)
+        if not enrolled or (enrolled[0],enrolled[1],enrolled[2],enrolled[4])!=(p.actor_id,scope.org_id,scope.event_id,owner.client):
+            return SyncOutcome(op.id,"rejected","RESOURCE_DENIED",None)
         fingerprint=sha256(encode_canonical({"lease":lease.wire(),"operation":op.wire()})).hexdigest()
         # Retry committed acknowledgements under authenticated scope even if the event is now unavailable.
         prior=owner.store.connection.execute("SELECT lease_id,fingerprint,status,code,revision FROM offline_sync_results WHERE operation_id=?",(op.id,)).fetchone()

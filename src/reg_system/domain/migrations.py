@@ -73,6 +73,9 @@ MIGRATIONS=(
         "CREATE TABLE privacy_review_receipts(request_id TEXT PRIMARY KEY,org_id TEXT NOT NULL,event_id TEXT NOT NULL,reviewer TEXT NOT NULL,decision TEXT NOT NULL CHECK(decision IN ('retain-for-policy-review','refer-to-owner')),reviewed_at TEXT NOT NULL,FOREIGN KEY(org_id,event_id,request_id) REFERENCES privacy_requests(org_id,event_id,id))",
         "CREATE INDEX privacy_review_scope ON privacy_review_receipts(org_id,event_id,reviewed_at)",
     )),
+    Migration(12, "Native offline client enrollment boundary", (
+        "CREATE TABLE offline_device_clients(device_id TEXT PRIMARY KEY REFERENCES offline_devices(id),client TEXT NOT NULL CHECK(client IN ('staff','android-staff')))",
+    )),
 )
 
 

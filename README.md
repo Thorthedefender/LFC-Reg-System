@@ -2,7 +2,7 @@
 
 LFC-owned attendee registration, capacity, orders, payments, badge and admission authority for Louisiana Furry Convention, LLC. Staff controls event policies through authorized provider APIs; Website presents one public/attendee and staff site. No separate website, cross-service database access or real processor/rail activation.
 
-**Development 0.1.0-dev.18 — Registration 012.06: isolated native Android receipt projection.** Foundation dev.18 exact commit `b74d6af2f4ac6a5ff63da4d4f31559f3cb74e9c8`. Runnable read-only health/readiness, validated configuration, Foundation lifecycle/contract integration and deterministic independent Python zipapp. Actual Reg-owned event reference, attendee profile, versioned consent history and retention-review data; exact Staff provider contract consumed over verified local HTTPS. Actual test-profile verified attendee issuer binding, client-bound local session, self-read and recovery revocation; external issuer/code exchange, protected production HTTP, real data, payments, deployment and official release remain open.
+**Development 0.1.0-dev.19 — Registration 012.07: isolated Android staff admission and device lane.** Foundation dev.18 exact commit `b74d6af2f4ac6a5ff63da4d4f31559f3cb74e9c8`. Runnable read-only health/readiness, validated configuration, Foundation lifecycle/contract integration and deterministic independent Python zipapp. Actual Reg-owned event reference, attendee profile, versioned consent history and retention-review data; exact Staff provider contract consumed over verified local HTTPS. Actual test-profile verified attendee issuer binding, client-bound local session, self-read and recovery revocation; external issuer/code exchange, protected production HTTP, real data, payments, deployment and official release remain open.
 
 - [Build scope](docs/BUILD_SCOPE_PLAN.md)
 - [001 evidence](docs/transactions/001-SCAFFOLD.md)
@@ -51,3 +51,5 @@ For an isolated test DB use `PYTHONPATH=src python -m reg_system --foundation-ca
 **Current integration evidence:** Website 011.02 actual Chrome fixture verified a complete synthetic registration, signed badge and repeated staff check-in through this exact provider; Windows x64 development EXE cross-build and portable C++ typed desk workflow are independently tested. See [development/release runbook](docs/DEVELOPMENT_RELEASE_RUNBOOK.md). Actual production and target acceptance remain gated.
 
 - [012.06 Android receipt](docs/transactions/012.06-ANDROID_RECEIPT.md): existing owner-scoped Portal order projection through native-only read-only command; pending receipts not available, no card/actor/secret fields; website manifest unchanged.
+
+- [012.07 native staff lane](docs/transactions/012.07-ANDROID_STAFF_LANE.md): separate exclusive Android Reg staff audience and admission-only protected endpoints, client-bound lease/reconciliation migration 12. Legacy staff contracts remain unchanged. No live enrollment or production migration.

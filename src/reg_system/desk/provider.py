@@ -6,6 +6,7 @@ from lfc_foundation.contracts import compile_contract,validate_payload
 from lfc_foundation.data import LocalStore,StoreConfig,DataError
 from lfc_foundation.values import parse_id
 from ..domain import DomainError,EventScope,verify_schema
+from ..identity.native_staff import StaffRouteProof,ANDROID_STAFF_ROUTE
 from ..badges import Badges,BadgeStaff
 from ..payments import Settlement,Refunds
 from .domain import Desk
@@ -20,14 +21,15 @@ OPS={"lookup":"lookupAttendee","adjust":"adjustRegistration","cancel-pending":"c
 class DeskProvider:
     def __init__(self,root,trust,introspector,directory,grants,staff_client,credential,rail,settlement_public,*,profile,clock=time):
         if profile!="test" or not root.is_absolute() or trust.realm!="staff":raise DomainError("TEST_DESK_REQUIRED")
-        self.root,self.trust,self.introspector,self.directory,self.grants=root,trust,introspector,directory,grants
+        proof=StaffRouteProof(trust,introspector);self.route=proof.route
+        self.root,self.trust,self.introspector,self.directory,self.grants=root,trust,proof,directory,grants
         self.staff_client,self.credential,self.rail,self.public,self.clock=staff_client,credential,rail,settlement_public,clock
         self.contract=compile_contract(json.loads(files("reg_system.desk").joinpath("desk-v1.json").read_text()))
 
     def invoke(self,token,org,event,action,resource,body):
         try:
             for value in (org,event,resource):parse_id(value)
-            if action not in OPS:return 404,{"code":"NOT_FOUND"}
+            if action not in OPS or (self.route==ANDROID_STAFF_ROUTE and action not in ("checkin","lookup","reissue")):return 404,{"code":"NOT_FOUND"}
             operation=self.contract.operation(OPS[action])
             validate_payload(operation.request[1],body)
         except ValueError:return 400,{"code":"INVALID_REQUEST"}

@@ -85,7 +85,7 @@ def run(candidate,staff_package):
                 self.addCleanup(close)
                 self.client=StaffEventClient(f"https://127.0.0.1:{server.server_port}",lambda:SecretValue(token.encode()),TlsClientPolicy(ca_file=cert),profile="test")
                 self.reg=LocalStore(StoreConfig(self.reg_root,"LFC-Reg-System","test"));self.addCleanup(self.reg.close)
-                self.assertEqual(migrate(self.reg)["applied"],[1,2,3,4,5,6,7,8,9,10,11]);self.repo=RegRepository(self.reg)
+                self.assertEqual(migrate(self.reg)["applied"],[1,2,3,4,5,6,7,8,9,10,11,12]);self.repo=RegRepository(self.reg)
                 self.repo.refresh_event(self.scope,self.client,"2027-01-01T00:00:00.000Z")
                 self.epoch=1800000000
                 self.clock=lambda:self.epoch
@@ -152,6 +152,40 @@ def run(candidate,staff_package):
                 session,access=self.sessions[0]
                 issued=badges.issue(session.secret,access,session.client,self.scope,order,hold,1)
                 return badges,issued,staff_token,order,hold
+
+            def test_android_staff_desk_lane(self):
+                from reg_system.identity.native_staff import ANDROID_STAFF_AUDIENCE
+                badges,issued,legacy_token,order,hold=self.setup_badge()
+                p=badges.staff.proof(legacy_token)
+                trust=TrustPolicy(self.staff_trust.issuer,ANDROID_STAFF_AUDIENCE,"staff",staff_acr=self.staff_trust.staff_acr)
+                native=SyntheticAuthority(Config(profile="test"),trust,clock=self.clock)
+                token=native.issue(p.subject,"reg.badge.checkin reg.badge.reprint").access
+                parent=self
+                class Introspect:
+                    def inspect(self,value):return (parent.staff_issuer if value==legacy_token else native).inspect(value)
+                class BothAudiences(Introspect):
+                    def inspect(self,value):
+                        claims=super().inspect(value);claims["aud"]=[ANDROID_STAFF_AUDIENCE,parent.staff_trust.audience];return claims
+                for configured in (trust,self.staff_trust):
+                    denied=DeskProvider(self.reg_root,configured,BothAudiences(),BadgeDirectory(p.issuer,p.subject,p.actor_id),badges.staff.grants,
+                        self.client,badges.credential,None,None,profile="test",clock=self.clock)
+                    self.assertEqual(denied.invoke(token,self.org,self.scope.event_id,"checkin",new_id(),{"credential":issued["credential"]})[0],403)
+                provider=DeskProvider(self.reg_root,trust,Introspect(),BadgeDirectory(p.issuer,p.subject,p.actor_id),badges.staff.grants,
+                    self.client,badges.credential,None,None,profile="test",clock=self.clock)
+                self.assertEqual(provider.invoke(token,self.org,self.scope.event_id,"finance",self.scope.event_id,{})[0],404)
+                with DeskServer(provider,TlsServerPolicy(self.cert,self.key),profile="test") as server:
+                    thread=Thread(target=server.serve_forever,daemon=True);thread.start()
+                    try:
+                        client=ApiClient(HttpTransport(f"https://127.0.0.1:{server.server_port}",tls_policy=TlsClientPolicy(ca_file=self.cert)),retry=RetryPolicy(attempts=1))
+                        scan=new_id()
+                        def call(proof,route="android-staff"):
+                            return client.request("POST",f"/{route}/v1/orgs/{self.org}/events/{self.scope.event_id}/checkin/{scan}",
+                                payload={"credential":issued["credential"]},authorization="Bearer "+proof,timeout=3).value
+                        with self.assertRaises(CommunicationError):call(legacy_token)
+                        with self.assertRaises(CommunicationError):call(token,"staff")
+                        self.assertEqual(call(token),{"status":"confirmed"})
+                        self.assertEqual(call(token),{"status":"confirmed"})
+                    finally:server.shutdown();thread.join(3)
 
             def test_actual_tls_staff_desk_full_scope(self):
                 badges,issued,staff_token,order,hold=self.setup_badge()
