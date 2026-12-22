@@ -7,6 +7,7 @@ from lfc_foundation.config import Config
 from lfc_foundation.offline import EncryptedQueueStore,OfflineQueue,EnvelopeCipher
 from lfc_foundation.values import encode_canonical,decode_canonical
 from .bundle import SignedBundle,verify_bundle
+from .wire import bundle_wire,bundle_from_wire
 from ..domain import DomainError
 
 
@@ -24,7 +25,7 @@ class DeviceQueue:
         if bundle is not None:
             verified,_=verify_bundle(bundle,public_key)
             if verified!=lease:raise DomainError("OFFLINE_SCOPE_MISMATCH")
-            encoded=encode_canonical({"raw":bundle.raw.hex(),"signature":bundle.signature.hex()})
+            encoded=encode_canonical(bundle_wire(bundle))
             encrypted=cipher.encrypt(encoded,aad)
             fd=os.open(path,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600)
             with os.fdopen(fd,"wb") as file:file.write(encrypted);file.flush();os.fsync(file.fileno())
@@ -36,7 +37,10 @@ class DeviceQueue:
             with os.fdopen(fd,"rb",closefd=False) as file:raw=file.read(300001)
         finally:os.close(fd)
         data=decode_canonical(cipher.decrypt(raw,aad))
-        verified,rows=verify_bundle(SignedBundle(bytes.fromhex(data["raw"]),bytes.fromhex(data["signature"])),public_key)
+        # Old development cache keys remain compatible, new bounded chunks support full dataset.
+        signed=(SignedBundle(bytes.fromhex(data["raw"]),bytes.fromhex(data["signature"]))
+                if type(data) is dict and set(data)=={"raw","signature"} else bundle_from_wire(data))
+        verified,rows=verify_bundle(signed,public_key)
         if verified!=lease:raise DomainError("OFFLINE_SCOPE_MISMATCH")
         self.index={row["token_sha256"]:row for row in rows}
         self.queue=OfflineQueue(EncryptedQueueStore(Config(profile="test"),root,lease,EnvelopeCipher(queue_key)))

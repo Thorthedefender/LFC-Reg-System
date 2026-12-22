@@ -36,6 +36,11 @@ def run(candidate,staff_package):
         from reg_system.badges import Badges,BadgeStaff,BadgeDirectory
         from reg_system.badges.credential import BadgeCredential
         from reg_system.offline import OfflineAdmission,DeviceQueue,SignedBundle
+        from reg_system.offline.transport import OfflineProvider,OfflineServer
+        from reg_system.offline.wire import lease_from_wire,bundle_from_wire,bundle_wire
+        from reg_system.offline.bundle import sign_bundle
+        from lfc_foundation.offline import SyncOutcome
+        from lfc_foundation.communication import ApiClient,HttpTransport,RetryPolicy,CommunicationError
         from lfc_foundation.offline import SyncUnavailable,OfflineError
         from lfc_foundation.security import SecretValue
         import os
@@ -73,6 +78,7 @@ def run(candidate,staff_package):
                 provider=EventReferenceProvider(self.staff_root,trust,issuer,ServiceDirectory(trust.issuer,subject,actor),
                     (Grant(actor,"service",self.org,e1,"staff.event.reference","allow",now+300),),profile="test",clock=lambda:now)
                 cert,key=self.root/"cert.pem",self.root/"key.pem"
+                self.cert,self.key=cert,key
                 subprocess.run(["openssl","req","-x509","-newkey","rsa:2048","-sha256","-nodes","-keyout",str(key),"-out",str(cert),"-days","1",
                     "-subj","/CN=synthetic-reg-reference","-addext","subjectAltName=IP:127.0.0.1","-addext","basicConstraints=critical,CA:TRUE"],
                     check=True,capture_output=True,timeout=20)
@@ -187,6 +193,47 @@ def run(candidate,staff_package):
                 self.assertEqual(reopened.queue.sync(adapter,now=self.epoch)["pending"],0)
                 self.assertEqual(reopened.queue.snapshot()[0].status,"confirmed")
                 self.assertEqual(self.reg.connection.execute("SELECT count(*) FROM offline_sync_results").fetchone()[0],1)
+
+            def test_actual_tls_offline_wire_and_full_dataset(self):
+                badges,issued,staff_token,order,hold=self.setup_badge()
+                p=badges.staff.proof(staff_token);key=Ed25519PrivateKey.generate();device=new_id()
+                source=OfflineProvider(self.reg_root,self.staff_trust,self.staff_issuer,BadgeDirectory(p.issuer,p.subject,p.actor_id),
+                    badges.staff.grants,self.client,badges.credential,SecretValue(key.private_bytes_raw()),profile="test",clock=self.clock)
+                with OfflineServer(source,TlsServerPolicy(self.cert,self.key),profile="test") as server:
+                    thread=Thread(target=server.serve_forever,daemon=True);thread.start()
+                    try:
+                        client=ApiClient(HttpTransport(f"https://127.0.0.1:{server.server_port}",tls_policy=TlsClientPolicy(ca_file=self.cert)),retry=RetryPolicy(attempts=1))
+                        def call(command,body,scope=self.scope):
+                            return client.request("POST",f"/staff/v1/orgs/{scope.org_id}/events/{scope.event_id}/offline/{device}/{command}",
+                                payload=body,authorization="Bearer "+staff_token,timeout=3).value
+                        self.assertEqual(call("enroll",{}),{"state":"enrolled"})
+                        info=call("lease",{"ttl":300})
+                        lease=lease_from_wire(info["lease"]);bundle=bundle_from_wire(info["bundle"])
+                        cache_key=SecretValue(os.urandom(32));queue_key=SecretValue(os.urandom(32))
+                        queue=DeviceQueue(self.root/"network-device",lease,key.public_key().public_bytes_raw(),cache_key,queue_key,bundle=bundle,profile="test")
+                        op=queue.scan(issued["credential"],now=self.epoch)
+                        with self.assertRaises(CommunicationError):call("sync",{"lease":lease.wire(),"operation":op.wire()},self.other)
+                        class Remote:
+                            def apply(_,l,o,*,now):
+                                result=call("sync",{"lease":l.wire(),"operation":o.wire()})
+                                return SyncOutcome(**result)
+                        remote=Remote()
+                        class Lost:
+                            def apply(_,l,o,*,now):
+                                remote.apply(l,o,now=now);raise SyncUnavailable()
+                        self.assertEqual(queue.queue.sync(Lost(),now=self.epoch)["pending"],1)
+                        self.assertEqual(queue.queue.sync(remote,now=self.epoch)["pending"],0)
+                        self.assertEqual(queue.queue.snapshot()[0].status,"confirmed")
+                        self.assertEqual(self.reg.connection.execute("SELECT count(*) FROM offline_sync_results").fetchone()[0],1)
+                        # Full permitted size formerly exceeded canonical single-string limit.
+                        rows=[{"badge_id":new_id(),"revision":2,"token_sha256":sha256(str(i).encode()).hexdigest()} for i in range(256)]
+                        large=sign_bundle(lease,rows,SecretValue(key.private_bytes_raw()))
+                        self.assertGreater(len(large.raw.hex()),16384)
+                        self.assertEqual(bundle_from_wire(bundle_wire(large)),large)
+                        large_device=DeviceQueue(self.root/"full-fixture",lease,key.public_key().public_bytes_raw(),SecretValue(os.urandom(32)),SecretValue(os.urandom(32)),bundle=large,profile="test")
+                        self.assertEqual(len(large_device.index),256)
+                        self.assertEqual(call("revoke",{}),{"state":"revoked"})
+                    finally:server.shutdown();thread.join(3)
 
             def test_conflict_revocation_and_cache_tamper(self):
                 badges,issued,staff_token,order,hold=self.setup_badge()

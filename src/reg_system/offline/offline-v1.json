@@ -1,0 +1,12 @@
+{
+  "provider":"LFC-Reg-System",
+  "version":"1.0.0",
+  "profile":"test",
+  "path":"/staff/v1/orgs/{org_id}/events/{event_id}/offline/{device_id}/{command}",
+  "method":"POST",
+  "authentication":"fresh scoped staff Reg audience bearer; exact enrolled owner/device/event",
+  "commands":{"enroll":[],"lease":["ttl"],"sync":["lease","operation"],"revoke":[]},
+  "bundle":{"fields":["raw_chunks","signature"],"chunk_bytes":4000,"max_signed_bytes":100000,"encoding":"lowercase hex"},
+  "sync_result_fields":["operation_id","status","code","revision"],
+  "state":"Only authoritative Reg can confirm; device pending until exact acknowledgement."
+}
