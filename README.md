@@ -2,7 +2,7 @@
 
 LFC-owned attendee registration, capacity, orders, payments, badge and admission authority for Louisiana Furry Convention, LLC. Staff controls event policies through authorized provider APIs; Website presents one public/attendee and staff site. No separate website, cross-service database access or real processor/rail activation.
 
-**Development 0.1.0-dev.11 — Registration 010: encrypted offline admission and owning reconciliation.** Foundation dev.18 exact commit `b74d6af2f4ac6a5ff63da4d4f31559f3cb74e9c8`. Runnable read-only health/readiness, validated configuration, Foundation lifecycle/contract integration and deterministic independent Python zipapp. Actual Reg-owned event reference, attendee profile, versioned consent history and retention-review data; exact Staff provider contract consumed over verified local HTTPS. Actual test-profile verified attendee issuer binding, client-bound local session, self-read and recovery revocation; external issuer/code exchange, protected production HTTP, real data, payments, deployment and official release remain open.
+**Development 0.1.0-dev.12 — Registration 011.01: actual public catalog/attendee HTTPS registration provider.** Foundation dev.18 exact commit `b74d6af2f4ac6a5ff63da4d4f31559f3cb74e9c8`. Runnable read-only health/readiness, validated configuration, Foundation lifecycle/contract integration and deterministic independent Python zipapp. Actual Reg-owned event reference, attendee profile, versioned consent history and retention-review data; exact Staff provider contract consumed over verified local HTTPS. Actual test-profile verified attendee issuer binding, client-bound local session, self-read and recovery revocation; external issuer/code exchange, protected production HTTP, real data, payments, deployment and official release remain open.
 
 - [Build scope](docs/BUILD_SCOPE_PLAN.md)
 - [001 evidence](docs/transactions/001-SCAFFOLD.md)
@@ -16,12 +16,15 @@ LFC-owned attendee registration, capacity, orders, payments, badge and admission
 - [008 badge evidence](docs/transactions/008-BADGE_CREDENTIALS_ADMISSION.md)
 - [009 staff API evidence](docs/transactions/009-STAFF_API.md)
 - [010 offline admission evidence](docs/transactions/010-OFFLINE_ADMISSION.md)
+- [011.01 Registration HTTPS provider](docs/transactions/011.01-REGISTRATION_WEB_API.md)
 - [Staff desk API contract](src/reg_system/desk/desk-v1.json)
 - [Portal API contract](src/reg_system/portal/portal-v1.json)
 - [Catalog policy contract](src/reg_system/catalog/policy-v1.json)
 - [Staff reference pin](src/reg_system/integration/staff-provider-pin.json)
 - [Pinned Foundation candidate](src/reg_system/foundation-pin.json)
 - [Health contract](src/reg_system/health-contract.json)
+
+Run `python tests/webapi.py /path/to/foundation-candidate /path/to/pinned-staff-dev.5.pyz` for actual public catalog, verified account/session, profile creation, reservation/cart/order, synthetic payment, history, signed badge, mismatched session and denied private operation via local HTTPS; test rail absent fails closed. No live payments, card input or production account issuance. Website browser integration is 011.02.
 
 ## Local commands
 
@@ -32,7 +35,7 @@ PYTHONPATH=src python -m reg_system --foundation-candidate /path/to/candidate --
 PYTHONPATH=src python -m reg_system --foundation-candidate /path/to/candidate --config config/example.json --port 8081 serve
 python tests/smoke.py /path/to/candidate
 python scripts/build.py
-python dist/lfc-reg-system-0.1.0-dev.11.pyz --foundation-candidate /path/to/candidate doctor
+python dist/lfc-reg-system-0.1.0-dev.12.pyz --foundation-candidate /path/to/candidate doctor
 ```
 
 Literal local loopback only, no credentials; `/healthz`, `/readyz`; unknown routes/unsafe methods denied. Separate independent diagnostic service, no Staff or Website runtime required for scaffold, no production listener. Python standard-library transitional local runtime, LFC-owned framework; no external app framework. Tests actual source and packaged HTTP, degraded readiness, invalid config/upstream tamper, byte-identical builds. No GitHub Actions.

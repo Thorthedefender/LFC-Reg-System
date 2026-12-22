@@ -36,6 +36,7 @@ class CatalogSales:
 
     def reserve(self,secret,token,client,scope,request_id,tier_id,quantity,discount_code=None):
         principal=self.attendee.session_principal(secret,token,client)
+        if "reg.order.read-self" not in principal.scopes:raise DomainError("ORDER_PERMISSION_DENIED")
         parse_id(request_id);parse_id(tier_id)
         if type(quantity) is not int or not 1<=quantity<=10 or (discount_code is not None and (type(discount_code) is not str or len(discount_code)>32)):
             raise DomainError("INVALID_RESERVATION")
