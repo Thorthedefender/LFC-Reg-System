@@ -96,9 +96,13 @@ def run(candidate,staff_package):
                 self.attendee_trust=TrustPolicy("https://attendee.synthetic.invalid","lfc-reg-api","attendee")
                 self.attendee_issuer=SyntheticAuthority(Config(profile="test"),self.attendee_trust,clock=self.clock)
                 parent=self
+                self.recovery_challenge=None
                 class Introspector:
                     def inspect(self,token):
-                        claims=parent.attendee_issuer.inspect(token);claims["lfc_account_verified"]=True;return claims
+                        claims=parent.attendee_issuer.inspect(token);claims["lfc_account_verified"]=True
+                        if parent.recovery_challenge is not None:
+                            claims["lfc_recovery_verified"]=True;claims["lfc_recovery_challenge"]=parent.recovery_challenge
+                        return claims
                 self.introspector=Introspector()
                 self.auth=AttendeeAuthority(self.reg,self.attendee_trust,self.introspector,clock=self.clock)
                 self.sales=CatalogSales(self.reg,self.auth,self.client,clock=self.clock)
@@ -146,9 +150,11 @@ def run(candidate,staff_package):
                         session=call("session-open",{})["session"]
                         def own(command,data=None,access=token,s=session):
                             return call(command,{"session":s,**(data or {})},access)
+                        self.assertEqual(own("profile-current"),{"profile":None,"consents":[]})
                         profile=new_id();fields={"attendee_id":profile,"display_name":"Synthetic web fixture"}
                         self.assertEqual(own("profile-create",fields)["state"],"created")
                         self.assertEqual(own("profile-create",fields)["state"],"created")
+                        self.assertEqual(own("profile-current")["profile"]["attendee_id"],profile)
                         hold,cart,order,payment=[new_id() for _ in range(4)]
                         self.assertEqual(own("reserve",{"request_id":hold,"tier_id":self.tier,"quantity":1,"discount_code":None})["status"],"held")
                         self.assertEqual(client.request("GET",pub,timeout=3).value["tiers"][0]["remaining"],2)
@@ -159,6 +165,7 @@ def run(candidate,staff_package):
                         history=own("history")
                         self.assertEqual(history["orders"][0]["order_id"],order)
                         self.assertEqual(history["orders"][0]["state"],"confirmed")
+                        self.assertEqual(own("order-lines",{"order_id":order})["lines"],[{"hold_id":hold,"quantity":1}])
                         self.assertNotIn("actor_id",history["orders"][0])
                         badge=own("badge-issue",{"order_id":order,"hold_id":hold,"slot":1})
                         self.assertEqual(credential.verify(badge["credential"])["badge_id"],badge["badge_id"])
@@ -166,10 +173,35 @@ def run(candidate,staff_package):
                         with self.assertRaises(CommunicationError):own("history",access=other_token)
                         s2=self.sessions[1][0].secret
                         self.assertEqual(own("history",access=other_token,s=s2)["orders"],[])
+                        self.assertNotEqual(own("profile-current",access=other_token,s=s2)["profile"]["attendee_id"],profile)
+                        with self.assertRaises(CommunicationError):own("order-lines",{"order_id":order},access=other_token,s=s2)
                         with self.assertRaises(CommunicationError):own("badge-issue",{"order_id":order,"hold_id":hold,"slot":1},access=other_token,s=s2)
                         with self.assertRaises(CommunicationError):own("test-payment",{"order_id":order,"payment_id":payment,"card":"synthetic prohibited"})
                         self.assertEqual(own("session-close"),{"state":"closed"})
                         with self.assertRaises(CommunicationError):own("history")
+                    finally:server.shutdown();thread.join(3)
+
+            def test_returning_profile_and_issuer_bound_recovery_tls(self):
+                provider=RegistrationProvider(self.reg_root,self.attendee_trust,self.introspector,self.client,profile="test",clock=self.clock)
+                with RegistrationServer(provider,TlsServerPolicy(self.cert,self.key),profile="test") as server:
+                    thread=Thread(target=server.serve_forever,daemon=True);thread.start()
+                    try:
+                        client=ApiClient(HttpTransport(f"https://127.0.0.1:{server.server_port}",tls_policy=TlsClientPolicy(ca_file=self.cert)),retry=RetryPolicy(attempts=1))
+                        path=f"/attendee/v1/orgs/{self.org}/events/{self.scope.event_id}/registration/"
+                        def call(action,token,body):return client.request("POST",path+action,payload=body,authorization="Bearer "+token,timeout=3).value
+                        session,access=self.sessions[0]
+                        original=call("profile-current",access,{"session":session.secret})["profile"]
+                        challenge=call("recovery-begin",access,{})["challenge"]
+                        with self.assertRaises(CommunicationError):call("recovery-complete",access,{"challenge":challenge})
+                        self.epoch+=1;self.recovery_challenge=sha256(challenge.encode()).hexdigest()
+                        wrong=self.attendee_issuer.issue(self.subjects[1],"reg.attendee.read-self reg.order.read-self").access
+                        with self.assertRaises(CommunicationError):call("recovery-complete",wrong,{"challenge":challenge})
+                        fresh=self.attendee_issuer.issue(self.subjects[0],"reg.attendee.read-self reg.order.read-self").access
+                        self.assertEqual(call("recovery-complete",fresh,{"challenge":challenge}),{"state":"recovered"})
+                        with self.assertRaises(CommunicationError):call("profile-current",access,{"session":session.secret})
+                        with self.assertRaises(CommunicationError):call("recovery-complete",fresh,{"challenge":challenge})
+                        renewed=call("session-open",fresh,{})["session"]
+                        self.assertEqual(call("profile-current",fresh,{"session":renewed})["profile"],original)
                     finally:server.shutdown();thread.join(3)
 
             def test_public_outage_and_synthetic_rail_disabled(self):
