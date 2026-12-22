@@ -1,0 +1,30 @@
+{
+  "artifacts": [
+    {
+      "name": "lfc-foundation-0.1.0-dev.18.pyz",
+      "sha256": "3d7fed1818023b65822916550f2f2d982a778fd0f3fe56d5b3a673f453676999",
+      "size": 260411
+    },
+    {
+      "name": "lfc-foundation-0.1.0-dev.18-shared.zip",
+      "sha256": "8a494a29863d56667c82d8b5f9e93d4c8cfb8758b339cb8e64c7cf1c14a4ffe3",
+      "size": 96321
+    }
+  ],
+  "compatibility_sha256": "b70a1009bbf95b849d55526482fcc8e624ef990be81988efe1a5f69b2edd1024",
+  "consumer": "LFC-Reg-System",
+  "dependencies_sha256": "059dd4a45472de4a20a487a80eea3197def5c531f8cf42b040233a3d8ca981b4",
+  "matrix_sha256": "530b1926f5f4a46772463637d15159ff1f3251b50adfe945b80e6235c0ae410c",
+  "provider": "LFC-Foundation",
+  "required_capabilities": [
+    "python-core",
+    "provider-policy",
+    "local-data",
+    "synthetic-payments",
+    "offline-queue"
+  ],
+  "schema_version": 1,
+  "source_commit": "b74d6af2f4ac6a5ff63da4d4f31559f3cb74e9c8",
+  "status": "development-only",
+  "version": "0.1.0-dev.18"
+}

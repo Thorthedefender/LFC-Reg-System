@@ -1,0 +1,113 @@
+{
+  "openapi": "3.1.1",
+  "info": {
+    "title": "Registration local diagnostic API",
+    "version": "1.0.0"
+  },
+  "x-lfc-provider": "LFC-Reg-System",
+  "x-lfc-capabilities": [
+    "reg.health"
+  ],
+  "components": {
+    "schemas": {
+      "Health": {
+        "type": "object",
+        "properties": {
+          "service": {
+            "type": "string",
+            "enum": [
+              "LFC-Reg-System"
+            ]
+          },
+          "version": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 40
+          },
+          "foundation_version": {
+            "type": "string",
+            "enum": [
+              "0.1.0-dev.18"
+            ]
+          },
+          "ready": {
+            "type": "boolean"
+          },
+          "profile": {
+            "type": "string",
+            "enum": [
+              "local",
+              "test"
+            ]
+          },
+          "network_scope": {
+            "type": "string",
+            "enum": [
+              "loopback-only"
+            ]
+          }
+        },
+        "required": [
+          "service",
+          "version",
+          "foundation_version",
+          "ready",
+          "profile",
+          "network_scope"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "securitySchemes": {}
+  },
+  "paths": {
+    "/healthz": {
+      "get": {
+        "operationId": "getHealth",
+        "security": [],
+        "x-lfc-permissions": [],
+        "responses": {
+          "200": {
+            "description": "Local health/readiness",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Health"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/readyz": {
+      "get": {
+        "operationId": "getReadiness",
+        "security": [],
+        "x-lfc-permissions": [],
+        "responses": {
+          "200": {
+            "description": "Local health/readiness",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Health"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Local health/readiness",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Health"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
