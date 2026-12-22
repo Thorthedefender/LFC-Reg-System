@@ -1,0 +1,226 @@
+"""Actual cross-repository Staff TLS reference and Reg owning profile/consent/restore tests."""
+from pathlib import Path
+import json
+from hashlib import sha256
+from zipfile import ZipFile
+import os
+import subprocess
+import sys
+import tempfile
+from threading import Thread,Barrier
+from concurrent.futures import ThreadPoolExecutor
+import unittest
+
+ROOT=Path(__file__).resolve().parents[1]
+sys.path.insert(0,str(ROOT/"src"))
+from reg_system.bootstrap import verified_foundation
+
+
+def run(candidate,staff_package):
+    pin=json.loads((ROOT/"src/reg_system/integration/staff-provider-pin.json").read_text())
+    raw=staff_package.read_bytes()
+    if sha256(raw).hexdigest()!=pin["artifact_sha256"]:
+        raise RuntimeError("Staff artifact pin mismatch.")
+    with ZipFile(staff_package) as archive:
+        contract=archive.read("staff_system/integration/event-reference-v1.json")
+        if sha256(contract).hexdigest()!=pin["contract_sha256"] or contract!=(ROOT/"src/reg_system/integration/event-reference-v1.json").read_bytes():
+            raise RuntimeError("Staff contract pin mismatch.")
+    with tempfile.TemporaryDirectory(prefix="lfc-reg-crossrepo-") as artifact_root, verified_foundation(candidate):
+        staff=Path(artifact_root)/"staff.pyz";staff.write_bytes(raw);sys.path.insert(0,str(staff))
+        from lfc_foundation.config import Config
+        from lfc_foundation.data import LocalStore,StoreConfig,MigrationRunner,DataError
+        from lfc_foundation.identity import SyntheticAuthority,TrustPolicy
+        from lfc_foundation.permissions import Grant
+        from reg_system.catalog import CatalogAdmin,CatalogStaffDirectory,CatalogSales
+        from reg_system.orders import Orders
+        from reg_system.payments import SyntheticRail,Settlement,Checkout,Refunds
+        from reg_system.payments.events import SignedEvent,sign
+        from lfc_foundation.identity import SubjectBinding
+        from lfc_foundation.values import decode_canonical
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+        from reg_system.identity import AttendeeAuthority
+        from lfc_foundation.security import TlsClientPolicy,TlsServerPolicy,SecretValue
+        from lfc_foundation.recovery import BackupContext,encrypt_snapshot,restore_snapshot,schema_digest
+        from lfc_foundation.values import new_id
+        from staff_system.domain import StaffRepository,EventScope as StaffScope,migrate as staff_migrate
+        from staff_system.integration import EventReferenceProvider,ServiceDirectory,ReferenceServer
+        from reg_system.domain import RegRepository,EventScope,DomainError,migrate,verify_schema
+        from reg_system.domain.migrations import MIGRATIONS
+        from reg_system.integration import StaffEventClient
+        from reg_system import VERSION
+
+        class PaymentTests(unittest.TestCase):
+            def setUp(self):
+                self.temp=tempfile.TemporaryDirectory();self.addCleanup(self.temp.cleanup)
+                self.root=Path(self.temp.name)
+                self.staff_root=self.root/"staff";self.reg_root=self.root/"reg"
+                self.org,con,venue,e1,e2,subject,actor=(new_id() for _ in range(7))
+                self.scope,self.other=EventScope(self.org,e1),EventScope(self.org,e2)
+                with LocalStore(StoreConfig(self.staff_root,"LFC-Staff-System","test")) as store:
+                    staff_migrate(store);repo=StaffRepository(store)
+                    repo.create_organization(self.org,"Synthetic Org");repo.create_convention(self.org,con,"Synthetic convention")
+                    repo.create_venue(self.org,venue,"Synthetic venue")
+                    for event in (e1,e2):
+                        repo.create_edition(StaffScope(self.org,event),con,venue,"Synthetic event",
+                            "2027-01-01T00:00:00.000Z","2027-01-02T00:00:00.000Z")
+                        repo.transition(StaffScope(self.org,event),0,"published")
+                now=1000
+                trust=TrustPolicy("https://service.synthetic.invalid","lfc-staff-api","service")
+                issuer=SyntheticAuthority(Config(profile="test"),trust,clock=lambda:now)
+                token=issuer.issue(subject,"staff.event.reference").access
+                provider=EventReferenceProvider(self.staff_root,trust,issuer,ServiceDirectory(trust.issuer,subject,actor),
+                    (Grant(actor,"service",self.org,e1,"staff.event.reference","allow",now+300),),profile="test",clock=lambda:now)
+                cert,key=self.root/"cert.pem",self.root/"key.pem"
+                subprocess.run(["openssl","req","-x509","-newkey","rsa:2048","-sha256","-nodes","-keyout",str(key),"-out",str(cert),"-days","1",
+                    "-subj","/CN=synthetic-reg-reference","-addext","subjectAltName=IP:127.0.0.1","-addext","basicConstraints=critical,CA:TRUE"],
+                    check=True,capture_output=True,timeout=20)
+                server=ReferenceServer(provider,TlsServerPolicy(cert,key),profile="test")
+                thread=Thread(target=server.serve_forever,daemon=True);thread.start()
+                def close():
+                    server.shutdown();thread.join(3);server.server_close()
+                self.addCleanup(close)
+                self.client=StaffEventClient(f"https://127.0.0.1:{server.server_port}",lambda:SecretValue(token.encode()),TlsClientPolicy(ca_file=cert),profile="test")
+                self.reg=LocalStore(StoreConfig(self.reg_root,"LFC-Reg-System","test"));self.addCleanup(self.reg.close)
+                self.assertEqual(migrate(self.reg)["applied"],[1,2,3,4,5,6]);self.repo=RegRepository(self.reg)
+                self.repo.refresh_event(self.scope,self.client,"2027-01-01T00:00:00.000Z")
+                self.epoch=1800000000
+                self.clock=lambda:self.epoch
+                self.staff_trust=TrustPolicy("https://staff.synthetic.invalid","lfc-reg-api","staff",staff_acr="urn:lfc:test:mfa")
+                self.staff_issuer=SyntheticAuthority(Config(profile="test"),self.staff_trust,clock=self.clock)
+                admin_subject,admin_actor=new_id(),new_id()
+                self.admin_token=self.staff_issuer.issue(admin_subject,"reg.catalog.manage").access
+                grant=Grant(admin_actor,"staff",self.org,self.scope.event_id,"reg.catalog.manage","allow",1800001000)
+                self.admin=CatalogAdmin(self.reg,self.staff_trust,self.staff_issuer,CatalogStaffDirectory(self.staff_trust.issuer,admin_subject,admin_actor),(grant,),clock=self.clock)
+                self.attendee_trust=TrustPolicy("https://attendee.synthetic.invalid","lfc-reg-api","attendee")
+                self.attendee_issuer=SyntheticAuthority(Config(profile="test"),self.attendee_trust,clock=self.clock)
+                parent=self
+                class Introspector:
+                    def inspect(self,token):
+                        claims=parent.attendee_issuer.inspect(token);claims["lfc_account_verified"]=True;return claims
+                self.introspector=Introspector()
+                self.auth=AttendeeAuthority(self.reg,self.attendee_trust,self.introspector,clock=self.clock)
+                self.sales=CatalogSales(self.reg,self.auth,self.client,clock=self.clock)
+                self.sessions=[];self.subjects=[]
+                for _ in range(2):
+                    subject=new_id(); self.subjects.append(subject)
+                    access=self.attendee_issuer.issue(subject,"reg.attendee.read-self reg.order.read-self").access
+                    actor=self.auth.onboard(access)
+                    session=self.auth.open_session(access,"website-attendee")
+                    self.repo.create_profile(self.scope,new_id(),actor,"Synthetic attendee","2027-12-01T00:00:00.000Z","2027-01-01T00:00:00.000Z")
+                    self.sessions.append((session,access))
+                self.pool,self.tier=new_id(),new_id()
+                self.assertEqual(self.admin.pool(self.admin_token,self.scope,self.pool,"Synthetic pool",3),"created")
+                self.assertEqual(self.admin.tier(self.admin_token,self.scope,self.tier,self.pool,"Synthetic tier",1001,
+                    "2027-01-01T00:00:00.000Z","2027-12-01T00:00:00.000Z","verified-attendee"),"created")
+
+                self.orders=Orders(self.reg,self.auth,self.client,clock=self.clock)
+
+            def reserve(self,index,tier=None):
+                session,access=self.sessions[index];hold=new_id()
+                result=self.sales.reserve(session.secret,access,session.client,self.scope,hold,tier or self.tier,1)
+                self.assertEqual(result["status"],"held")
+                return hold
+
+            def cart(self,index,holds):
+                session,access=self.sessions[index];cart=new_id()
+                self.assertEqual(self.orders.create_cart(session.secret,access,session.client,self.scope,cart),"created")
+                for hold in holds:
+                    self.assertEqual(self.orders.add(session.secret,access,session.client,self.scope,cart,hold),"added")
+                return cart
+
+            def checkout(self,index,cart,order):
+                session,access=self.sessions[index]
+                return self.orders.checkout(session.secret,access,session.client,self.scope,cart,order)
+
+            def prepare_payment(self,index=0):
+                self.admin.fee_policy(self.admin_token,self.scope,1,0,0)
+                hold=self.reserve(index);cart=self.cart(index,[hold]);order=new_id()
+                self.assertEqual(self.checkout(index,cart,order)["state"],"pending")
+                private=Ed25519PrivateKey.generate()
+                self.key=SecretValue(private.private_bytes_raw());self.public=private.public_key().public_bytes_raw()
+                self.rail=SyntheticRail(self.root/"rail",self.key,profile="test")
+                self.settle=Settlement(self.reg,self.public,profile="test")
+                self.pay=Checkout(self.reg,self.auth,self.settle,self.rail,self.client,clock=self.clock)
+                return order,new_id()
+
+            def pay_order(self,order,payment,*,fault="approve",index=0):
+                s,t=self.sessions[index]
+                return self.pay.pay(s.secret,t,s.client,self.scope,order,payment,fault=fault)
+
+            def test_unknown_capture_durable_retry_and_reconciliation(self):
+                order,payment=self.prepare_payment()
+                self.assertEqual(self.pay_order(order,payment,fault="after")["state"],"pending")
+                self.assertEqual(self.reg.connection.execute("SELECT count(*) FROM ledger_postings").fetchone()[0],0)
+                self.assertEqual(self.settle.reconcile(self.rail.events())["unexpected"],1)
+                self.epoch+=301
+                self.assertEqual(self.sales.public_catalog(self.scope)[0]["remaining"],2)
+                access=self.attendee_issuer.issue(self.subjects[0],"reg.attendee.read-self reg.order.read-self").access
+                self.sessions[0]=(self.auth.open_session(access,"website-attendee"),access)
+                # No provider state loss: reconstruct persistent simulation adapter with same trusted test key.
+                self.rail=SyntheticRail(self.root/"rail",self.key,profile="test")
+                self.pay=Checkout(self.reg,self.auth,self.settle,self.rail,self.client,clock=self.clock)
+                self.assertEqual(self.pay_order(order,payment)["state"],"captured")
+                self.assertEqual(self.pay_order(order,payment)["state"],"captured")
+                self.assertEqual(self.reg.connection.execute("SELECT count(*) FROM settlement_events").fetchone()[0],1)
+                self.assertEqual(self.reg.connection.execute("SELECT sum(amount_minor) FROM ledger_postings").fetchone()[0],0)
+                self.assertTrue(self.settle.reconcile(self.rail.events())["reconciled"])
+                signed=self.rail.events()[0]
+                with self.assertRaises(DomainError):self.settle.ingest(SignedEvent(signed.body,bytes(64)))
+                self.assertEqual(self.settle.ingest(signed),"replayed")
+
+            def test_unknown_before_expiry_does_not_create_late_capture(self):
+                order,payment=self.prepare_payment()
+                self.assertEqual(self.pay_order(order,payment,fault="before")["state"],"pending")
+                self.assertEqual(self.rail.events(),())
+                self.epoch+=301
+                access=self.attendee_issuer.issue(self.subjects[0],"reg.attendee.read-self reg.order.read-self").access
+                self.sessions[0]=(self.auth.open_session(access,"website-attendee"),access)
+                self.assertEqual(self.pay_order(order,payment)["state"],"pending")
+                self.assertEqual(self.rail.events(),())
+                self.assertEqual(self.sales.public_catalog(self.scope)[0]["remaining"],2)
+
+            def test_decline_no_ledger_and_capacity_released(self):
+                order,payment=self.prepare_payment()
+                self.assertEqual(self.pay_order(order,payment,fault="decline")["state"],"declined")
+                self.assertEqual(self.reg.connection.execute("SELECT state FROM reg_orders WHERE id=?",(order,)).fetchone()[0],"cancelled")
+                self.assertEqual(self.reg.connection.execute("SELECT count(*) FROM ledger_postings").fetchone()[0],0)
+                self.assertEqual(self.sales.public_catalog(self.scope)[0]["remaining"],3)
+                self.assertTrue(self.settle.reconcile(self.rail.events())["reconciled"])
+
+            def test_two_party_partial_refunds_out_of_order_and_replay(self):
+                order,payment=self.prepare_payment()
+                self.assertEqual(self.pay_order(order,payment)["state"],"captured")
+                fake=decode_canonical(self.rail.events()[0].body)
+                fake.update(id=new_id(),request_id=new_id(),sequence=3,kind="refund",amount_minor=1)
+                self.assertEqual(self.settle.ingest(sign(fake,self.key)),"sequence-conflict")
+                subjects=[new_id(),new_id()];actors=[new_id(),new_id()]
+                directory_map=dict(zip(subjects,actors,strict=True))
+                trust=self.staff_trust
+                class Directory:
+                    def resolve(self,issuer,subject):
+                        return SubjectBinding(directory_map[subject],"staff",True) if issuer==trust.issuer and subject in directory_map else None
+                grants=tuple(Grant(actor,"staff",self.org,self.scope.event_id,action,"allow",self.epoch+1000) for actor in actors for action in ("reg.refund.request","reg.refund.execute"))
+                tokens=[self.staff_issuer.issue(subject,"reg.refund.request reg.refund.execute").access for subject in subjects]
+                refunds=Refunds(self.reg,trust,self.staff_issuer,Directory(),grants,self.settle,self.rail,clock=self.clock)
+                first=new_id();second=new_id()
+                self.assertEqual(refunds.request(tokens[0],self.scope,payment,first,400),"requested")
+                self.assertEqual(refunds.approve(tokens[0],self.scope,first),"denied")
+                self.assertEqual(refunds.approve(tokens[1],self.scope,first),"approved")
+                self.assertEqual(refunds.execute(tokens[0],self.scope,first,fault="after"),"submitted")
+                self.assertEqual(refunds.request(tokens[0],self.scope,payment,second,601),"requested")
+                self.assertEqual(refunds.approve(tokens[1],self.scope,second),"approved")
+                self.assertEqual(refunds.execute(tokens[0],self.scope,second),"pending-other")
+                self.assertEqual(refunds.execute(tokens[0],self.scope,first),"settled")
+                self.assertEqual(refunds.execute(tokens[0],self.scope,first),"settled")
+                self.assertEqual(refunds.execute(tokens[0],self.scope,second),"settled")
+                row=self.reg.connection.execute("SELECT captured_minor,refunded_minor,state FROM payment_intents WHERE id=?",(payment,)).fetchone()
+                self.assertEqual(row,(1001,1001,"refunded"))
+                self.assertEqual(self.reg.connection.execute("SELECT count(*) FROM ledger_postings").fetchone()[0],6)
+                self.assertTrue(self.settle.reconcile(self.rail.events())["reconciled"])
+
+        result=unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.loadTestsFromTestCase(PaymentTests))
+        sys.path.remove(str(staff))
+        return 0 if result.wasSuccessful() else 1
+
+
+if __name__=="__main__":raise SystemExit(run(Path(sys.argv[1]).absolute(),Path(sys.argv[2]).absolute()))
