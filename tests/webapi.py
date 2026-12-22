@@ -212,7 +212,7 @@ def run(candidate,staff_package):
                     finally:server.shutdown();thread.join(3)
 
             def test_native_attendee_audience_and_session_isolation(self):
-                from reg_system.webapi.provider import ANDROID_CLIENT,ANDROID_AUDIENCE
+                from reg_system.webapi.provider import ANDROID_CLIENT,ANDROID_AUDIENCE,ANDROID_FIELDS
                 native_trust=TrustPolicy(self.attendee_trust.issuer,ANDROID_AUDIENCE,"attendee")
                 native_issuer=SyntheticAuthority(Config(profile="test"),native_trust,clock=self.clock)
                 native_proof=native_issuer.issue(self.subjects[0],"reg.attendee.read-self reg.order.read-self").access
@@ -232,11 +232,14 @@ def run(candidate,staff_package):
                     RegistrationProvider(self.reg_root,self.attendee_trust,introspector,self.client,profile="test",client=ANDROID_CLIENT)
                 with self.assertRaises(DomainError):
                     RegistrationProvider(self.reg_root,native_trust,introspector,self.client,profile="test")
-                provider=RegistrationProvider(self.reg_root,native_trust,introspector,self.client,profile="test",clock=self.clock,client=ANDROID_CLIENT)
+                self.admin.fee_policy(self.admin_token,self.scope,1,0,0)
+                signing=Ed25519PrivateKey.generate()
+                rail=SyntheticRail(self.root/"native-rail",SecretValue(signing.private_bytes_raw()),profile="test")
+                provider=RegistrationProvider(self.reg_root,native_trust,introspector,self.client,profile="test",clock=self.clock,client=ANDROID_CLIENT,rail=rail,settlement_key=signing.public_key().public_bytes_raw())
                 multi=RegistrationProvider(self.reg_root,native_trust,MultiAudience(),self.client,profile="test",clock=self.clock,client=ANDROID_CLIENT)
                 self.assertEqual(multi.invoke(native_proof,self.org,self.scope.event_id,"session-open",{})[0],403)
                 manifest=json.loads((ROOT/"src/reg_system/webapi/android-registration-v1.json").read_text())
-                self.assertEqual(manifest["post"],{k:list(v) for k,v in FIELDS.items()})
+                self.assertEqual(manifest["post"],{k:list(v) for k,v in ANDROID_FIELDS.items()})
                 with RegistrationServer(provider,TlsServerPolicy(self.cert,self.key),profile="test") as server:
                     thread=Thread(target=server.serve_forever,daemon=True);thread.start()
                     try:
@@ -250,6 +253,24 @@ def run(candidate,staff_package):
                         profile=call("profile-current",native_proof,{"session":session})["profile"]
                         previous=self.auth.read_profile(web_session.secret,web_proof,"website-attendee",self.scope,profile["attendee_id"])
                         self.assertIsNotNone(previous)
+                        hold,cart,order,payment=[new_id() for _ in range(4)]
+                        def own(action,**fields):return call(action,native_proof,{"session":session,**fields})
+                        self.assertEqual(own("reserve",request_id=hold,tier_id=self.tier,quantity=1,discount_code=None)["status"],"held")
+                        self.assertEqual(own("cart-create",cart_id=cart)["state"],"created")
+                        self.assertEqual(own("cart-add",cart_id=cart,hold_id=hold)["state"],"added")
+                        self.assertEqual(own("checkout",cart_id=cart,order_id=order)["state"],"pending")
+                        pending=own("receipt",order_id=order);self.assertFalse(pending["receipt_available"]);self.assertEqual(pending["payment_status"],"pending")
+                        self.assertEqual(own("test-payment",order_id=order,payment_id=payment)["state"],"captured")
+                        receipt=own("receipt",order_id=order)
+                        self.assertTrue(receipt["receipt_available"]);self.assertEqual(receipt["net_paid_minor"],1001)
+                        self.assertEqual(receipt["order_id"],order);self.assertEqual(receipt["items"][0]["label"],"Synthetic tier")
+                        self.assertNotIn("actor_id",receipt);self.assertNotIn("payment_id",receipt)
+                        other=native_issuer.issue(self.subjects[1],"reg.attendee.read-self reg.order.read-self").access
+                        other_session=call("session-open",other,{})["session"]
+                        with self.assertRaises(CommunicationError):call("receipt",other,{"session":other_session,"order_id":order})
+                        with self.assertRaises(CommunicationError):call("receipt",native_proof,{"session":session,"order_id":order},path.replace(self.scope.event_id,self.other.event_id))
+                        web_provider=RegistrationProvider(self.reg_root,self.attendee_trust,self.introspector,self.client,profile="test",clock=self.clock)
+                        self.assertEqual(web_provider.invoke(web_proof,self.org,self.scope.event_id,"receipt",{"session":web_session.secret,"order_id":order})[0],400)
                         with self.assertRaises(CommunicationError):call("profile-current",native_proof,{"session":web_session.secret})
                         with self.assertRaises(DomainError):self.auth.session_principal(session,web_proof,"website-attendee")
                         self.assertEqual(call("session-close",native_proof,{"session":session}),{"state":"closed"})

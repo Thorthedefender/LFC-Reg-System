@@ -35,6 +35,9 @@ FIELDS={
 }
 
 
+ANDROID_FIELDS={**FIELDS,"receipt":("session","order_id")}
+
+
 class RegistrationProvider:
     def __init__(self,root:Path,trust,introspector,staff_client,*,profile,clock=time,
                  rail=None,settlement_key=None,badge_credential=None,client=CLIENT):
@@ -71,7 +74,7 @@ class RegistrationProvider:
         except Exception:return 503,{"code":"UNAVAILABLE"}
 
     def invoke(self,token,org,event,command,body):
-        fields=FIELDS.get(command)
+        fields=(ANDROID_FIELDS if self.client==ANDROID_CLIENT else FIELDS).get(command)
         if fields is None or type(body) is not dict or set(body)!=set(fields):
             return 400,{"code":"INVALID_REQUEST"}
         try:
@@ -150,6 +153,8 @@ class RegistrationProvider:
             if self.badge is None:return {"state":"badge-unavailable"}
             # Attendee-only issue path; no staff authority is installed in this adapter.
             return Badges(store,authority,None,self.staff,self.badge,clock=self.clock).issue(*args,body["order_id"],body["hold_id"],body["slot"])
+        if command=="receipt" and self.client==ANDROID_CLIENT:
+            return Portal(authority,clock=self.clock).order_view(*args,body["order_id"])
         if command=="order-lines":
             order=orders.read(*args,body["order_id"])
             if order is None:return None
