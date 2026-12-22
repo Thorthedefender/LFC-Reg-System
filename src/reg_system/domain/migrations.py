@@ -1,5 +1,6 @@
 """Owning Registration migrations; no cross-service ATTACH or Staff database."""
 import re
+from lfc_foundation.diagnostic import SqliteAudit
 from lfc_foundation.data import LocalStore,Migration,MigrationRunner
 from .model import DomainError
 
@@ -21,6 +22,14 @@ MIGRATIONS=(
         "CREATE TABLE attendee_identity_events(id TEXT PRIMARY KEY, actor_id TEXT NOT NULL REFERENCES attendee_accounts(actor_id), kind TEXT NOT NULL CHECK(kind IN ('verified','session-opened','session-closed','recovery-started','recovered')), timestamp INTEGER NOT NULL)",
         "CREATE INDEX sessions_actor ON attendee_sessions(actor_id,generation,expires_at)",
     )),
+    Migration(4,"Ticket pools tiers discounts and atomic holds",(
+        "CREATE TABLE ticket_pools(id TEXT PRIMARY KEY, org_id TEXT NOT NULL, event_id TEXT NOT NULL, name TEXT NOT NULL, capacity INTEGER NOT NULL CHECK(capacity BETWEEN 1 AND 100000), UNIQUE(org_id,event_id,id), FOREIGN KEY(org_id,event_id) REFERENCES event_refs(org_id,event_id))",
+        "CREATE TABLE ticket_tiers(id TEXT PRIMARY KEY, org_id TEXT NOT NULL, event_id TEXT NOT NULL, pool_id TEXT NOT NULL, name TEXT NOT NULL, price_minor INTEGER NOT NULL CHECK(price_minor>=0), sale_starts TEXT NOT NULL, sale_ends TEXT NOT NULL CHECK(sale_ends>sale_starts), eligibility TEXT NOT NULL CHECK(eligibility IN ('verified-attendee','terms-v1')), UNIQUE(org_id,event_id,id), UNIQUE(org_id,event_id,id,pool_id), FOREIGN KEY(org_id,event_id,pool_id) REFERENCES ticket_pools(org_id,event_id,id))",
+        "CREATE TABLE ticket_discounts(id TEXT PRIMARY KEY, org_id TEXT NOT NULL, event_id TEXT NOT NULL, tier_id TEXT NOT NULL, code TEXT NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('basis-points','fixed-minor')), value INTEGER NOT NULL CHECK(value>0), sale_starts TEXT NOT NULL, sale_ends TEXT NOT NULL CHECK(sale_ends>sale_starts), max_uses INTEGER NOT NULL CHECK(max_uses>0), UNIQUE(org_id,event_id,tier_id,code), UNIQUE(org_id,event_id,tier_id,id), FOREIGN KEY(org_id,event_id,tier_id) REFERENCES ticket_tiers(org_id,event_id,id))",
+        "CREATE TABLE ticket_holds(id TEXT PRIMARY KEY, org_id TEXT NOT NULL, event_id TEXT NOT NULL, actor_id TEXT NOT NULL REFERENCES attendee_accounts(actor_id), tier_id TEXT NOT NULL, pool_id TEXT NOT NULL, quantity INTEGER NOT NULL CHECK(quantity BETWEEN 1 AND 10), discount_code TEXT, discount_id TEXT, subtotal_minor INTEGER NOT NULL CHECK(subtotal_minor>=0), discount_minor INTEGER NOT NULL CHECK(discount_minor>=0 AND discount_minor<=subtotal_minor), total_minor INTEGER NOT NULL CHECK(total_minor=subtotal_minor-discount_minor), expires_at TEXT NOT NULL, state TEXT NOT NULL CHECK(state IN ('held','released')), FOREIGN KEY(org_id,event_id,tier_id,pool_id) REFERENCES ticket_tiers(org_id,event_id,id,pool_id), FOREIGN KEY(org_id,event_id,tier_id,discount_id) REFERENCES ticket_discounts(org_id,event_id,tier_id,id))",
+        "CREATE INDEX holds_pool_expiry ON ticket_holds(pool_id,state,expires_at)",
+        "CREATE INDEX holds_discount_expiry ON ticket_holds(discount_id,state,expires_at)",
+    )),
 )
 
 
@@ -31,7 +40,9 @@ def _require(store):
 
 def migrate(store):
     _require(store)
-    return MigrationRunner(store).apply(MIGRATIONS)
+    result=MigrationRunner(store).apply(MIGRATIONS)
+    SqliteAudit(store.connection,"LFC-Reg-System").create_schema()
+    return result
 
 
 def verify_schema(store):
@@ -41,6 +52,7 @@ def verify_schema(store):
         expected=[(m.number,m.checksum()) for m in MIGRATIONS]
         required={re.match(r"CREATE (?:TABLE|INDEX) ([A-Za-z0-9_]+)", ddl).group(1):ddl for m in MIGRATIONS for ddl in m.statements}
         actual=dict(store.connection.execute("SELECT name,sql FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' AND name NOT LIKE 'lfc_%'").fetchall())
-        return rows==expected and required==actual and store.connection.execute("PRAGMA foreign_key_check").fetchone() is None and store.connection.execute("PRAGMA integrity_check").fetchall()==[("ok",)]
+        audit=store.connection.execute("SELECT sql FROM sqlite_schema WHERE name='lfc_audit_v1'").fetchone()
+        return rows==expected and required==actual and audit==('CREATE TABLE lfc_audit_v1(id TEXT PRIMARY KEY, provider TEXT NOT NULL, payload BLOB NOT NULL)',) and store.connection.execute("PRAGMA foreign_key_check").fetchone() is None and store.connection.execute("PRAGMA integrity_check").fetchall()==[("ok",)]
     except Exception:
         return False

@@ -121,11 +121,15 @@ class AttendeeAuthority:
         if client not in CLIENTS:
             raise DomainError("CLIENT_DENIED")
         principal=self.authenticate(token)
+        self.assert_live_session(principal,secret,client)
+        return principal
+
+    def assert_live_session(self,principal,secret,client):
+        """Recheck local generation/revocation inside owning mutations without network calls."""
         generation=self._account(principal)[0]
         row=self.store.connection.execute("SELECT actor_id,client,generation,expires_at,revoked FROM attendee_sessions WHERE digest=?",(digest(secret),)).fetchone()
-        if not row or tuple(row[:3])!=(principal.actor_id,client,generation) or row[3]<=self.now() or row[4]:
+        if not row or tuple(row[:3])!=(principal.actor_id,client,generation) or min(row[3],principal.expires_at)<=self.now() or row[4]:
             raise DomainError("SESSION_DENIED")
-        return principal
 
     def close_session(self,secret,token,client):
         principal=self.session_principal(secret,token,client)
