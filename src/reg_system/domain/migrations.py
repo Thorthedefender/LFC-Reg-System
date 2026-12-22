@@ -62,6 +62,12 @@ MIGRATIONS=(
     Migration(9,"Scoped staff export approval records",(
         "CREATE TABLE staff_export_requests(id TEXT PRIMARY KEY,org_id TEXT NOT NULL,event_id TEXT NOT NULL,requester_id TEXT NOT NULL,approver_id TEXT,approval_id TEXT UNIQUE,expires_at INTEGER NOT NULL,state TEXT NOT NULL CHECK(state IN ('requested','approved','consumed')),FOREIGN KEY(org_id,event_id) REFERENCES event_refs(org_id,event_id))",
     )),
+    Migration(10,"Scoped offline devices leases and durable reconciliation",(
+        "CREATE TABLE offline_devices(id TEXT PRIMARY KEY,actor_id TEXT NOT NULL,org_id TEXT NOT NULL,event_id TEXT NOT NULL,active INTEGER NOT NULL CHECK(active IN (0,1)),FOREIGN KEY(org_id,event_id) REFERENCES event_refs(org_id,event_id))",
+        "CREATE TABLE offline_leases(id TEXT PRIMARY KEY,device_id TEXT NOT NULL REFERENCES offline_devices(id),issued_at INTEGER NOT NULL,expires_at INTEGER NOT NULL CHECK(expires_at>issued_at),revoked INTEGER NOT NULL CHECK(revoked IN (0,1)))",
+        "CREATE TABLE offline_lease_badges(lease_id TEXT NOT NULL REFERENCES offline_leases(id),badge_id TEXT NOT NULL REFERENCES badges(id),revision INTEGER NOT NULL,token_sha256 TEXT NOT NULL,PRIMARY KEY(lease_id,badge_id))",
+        "CREATE TABLE offline_sync_results(operation_id TEXT PRIMARY KEY,lease_id TEXT NOT NULL REFERENCES offline_leases(id),fingerprint TEXT NOT NULL,status TEXT NOT NULL,code TEXT NOT NULL,revision INTEGER)",
+    )),
 )
 
 
