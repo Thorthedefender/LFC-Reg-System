@@ -147,6 +147,42 @@ def run(candidate,staff_package):
                 s,t=self.sessions[index]
                 return self.pay.pay(s.secret,t,s.client,self.scope,order,payment,fault=fault)
 
+            def test_minimized_owner_summary_signed_reconciliation(self):
+                import ssl,urllib.request,urllib.error,json
+                from lfc_foundation.permissions import OwnerSummaryAuthority
+                from reg_system.summary import OwnerSummaryProvider,OwnerSummaryServer
+                order,payment=self.prepare_payment()
+                self.assertEqual(self.pay_order(order,payment)["state"],"captured")
+                subject,actor=new_id(),new_id()
+                trust=TrustPolicy("https://summary.synthetic.invalid","lfc-reg-owner-summary-api","service")
+                issuer=SyntheticAuthority(Config(profile="test"),trust,clock=self.clock)
+                token=issuer.issue(subject,"reg.owner-summary.read").access
+                permission=Grant(actor,"service",self.org,self.scope.event_id,"reg.owner-summary.read","allow",self.epoch+120)
+                authority=OwnerSummaryAuthority(Config(profile="test"),"LFC-Reg-System",trust,issuer,
+                    ServiceDirectory(trust.issuer,subject,actor),(permission,),clock=self.clock)
+                provider=OwnerSummaryProvider(self.reg_root,authority,self.rail,self.public,profile="test")
+                cert,key=self.root/"cert.pem",self.root/"key.pem"
+                with OwnerSummaryServer(provider,TlsServerPolicy(cert,key),profile="test") as server:
+                    thread=Thread(target=server.serve_forever,daemon=True);thread.start()
+                    try:
+                        opener=urllib.request.build_opener(urllib.request.ProxyHandler({}),urllib.request.HTTPSHandler(context=ssl.create_default_context(cafile=str(cert))))
+                        def call(event=self.scope.event_id,proof=token,method="GET"):
+                            url=f"https://127.0.0.1:{server.server_port}/internal/owner-summary/v1/orgs/{self.org}/events/{event}"
+                            try:
+                                with opener.open(urllib.request.Request(url,headers={"Authorization":"Bearer "+proof},method=method),timeout=3) as r:return r.status,json.load(r)
+                            except urllib.error.HTTPError as e:return e.code,json.load(e)
+                        code,row=call();self.assertEqual(code,200,row);self.assertEqual(row["attendee_count"],2);self.assertEqual(row["confirmed_orders"],1)
+                        self.assertEqual(row["finance"]["captured_minor"],1001);self.assertTrue(row["finance"]["reconciled"]);self.assertTrue(row["synthetic_only"])
+                        self.assertNotIn(order,json.dumps(row));self.assertNotIn(payment,json.dumps(row));self.assertNotIn("Synthetic attendee",json.dumps(row))
+                        self.assertEqual(call(self.other.event_id)[0],403);self.assertEqual(call(proof=self.admin_token)[0],403);self.assertEqual(call(method="POST")[0],405)
+                        # Deliberately perturb the synthetic ledger to show mismatch, not a false green.
+                        with self.reg.transaction() as db:db.execute("UPDATE ledger_postings SET amount_minor=amount_minor+1 WHERE account='synthetic_sales'")
+                        code,row=call();self.assertEqual(code,200);self.assertFalse(row["finance"]["reconciled"]);self.assertGreater(row["finance"]["mismatch_count"],0)
+                        self.epoch+=120;self.assertEqual(call()[0],403)
+                    finally:server.shutdown();thread.join(3)
+                records=[json.loads(r[0]) for r in self.reg.connection.execute("SELECT payload FROM lfc_audit_v1")]
+                self.assertEqual(sum(r["action"]=="reg.owner-summary.read" for r in records),2)
+
             def test_unknown_capture_durable_retry_and_reconciliation(self):
                 order,payment=self.prepare_payment()
                 self.assertEqual(self.pay_order(order,payment,fault="after")["state"],"pending")
