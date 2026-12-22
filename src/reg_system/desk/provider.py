@@ -9,9 +9,10 @@ from ..domain import DomainError,EventScope,verify_schema
 from ..badges import Badges,BadgeStaff
 from ..payments import Settlement,Refunds
 from .domain import Desk
+from ..reporting import LedgerReport
 
 OPS={"lookup":"lookupAttendee","adjust":"adjustRegistration","cancel-pending":"cancelPending","checkin":"checkIn","reissue":"reissueBadge",
-     "finance":"financeSummary","refund-request":"requestRefund","refund-approve":"approveRefund","refund-execute":"executeRefund",
+     "finance":"financeSummary","settlement-status":"settlementStatus","reconciliation":"reconciliationSummary","refund-request":"requestRefund","refund-approve":"approveRefund","refund-execute":"executeRefund",
      "export-request":"requestExport","export-approve":"approveExport","export":"exportRoster"}
 
 
@@ -41,6 +42,12 @@ class DeskProvider:
                 elif action=="finance":
                     if resource!=event:return 400,{"code":"INVALID_REQUEST"}
                     result=desk.finance(token,scope)
+                elif action in ("settlement-status","reconciliation"):
+                    report=LedgerReport(desk,self.rail,self.public)
+                    if action=="settlement-status":result=report.order(token,scope,resource)
+                    else:
+                        if resource!=event:return 400,{"code":"INVALID_REQUEST"}
+                        result=report.summary(token,scope)
                 elif action in ("checkin","reissue"):
                     staff=BadgeStaff(self.trust,self.introspector,self.directory,self.grants,clock=self.clock,profile="test")
                     badges=Badges(store,None,staff,self.staff_client,self.credential,clock=self.clock)
