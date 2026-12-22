@@ -1,25 +1,86 @@
 {
-  "version": "1.0.0",
+  "version": "1.1.0",
   "provider": "LFC-Reg-System",
   "profile": "test",
   "public": "/public/v1/orgs/{org_id}/events/{event_id}/catalog",
   "private": "/attendee/v1/orgs/{org_id}/events/{event_id}/registration/{command}",
   "authentication": "Fresh attendee bearer proof, verified account, fixed website-attendee session. Secrets only in protected POST body, no cookies.",
-  "public_fields": ["org_id","event_id","as_of","tiers"],
-  "tier_fields": ["tier_id","name","price_minor","currency","remaining","eligibility"],
+  "public_fields": [
+    "org_id",
+    "event_id",
+    "as_of",
+    "tiers"
+  ],
+  "tier_fields": [
+    "tier_id",
+    "name",
+    "price_minor",
+    "currency",
+    "remaining",
+    "eligibility"
+  ],
   "post": {
     "onboard": [],
     "session-open": [],
-    "session-close": ["session"],
-    "profile-create": ["session","attendee_id","display_name"],
-    "reserve": ["session","request_id","tier_id","quantity","discount_code"],
-    "cart-create": ["session","cart_id"],
-    "cart-add": ["session","cart_id","hold_id"],
-    "cart-remove": ["session","cart_id","hold_id"],
-    "checkout": ["session","cart_id","order_id"],
-    "test-payment": ["session","order_id","payment_id"],
-    "badge-issue": ["session","order_id","hold_id","slot"],
-    "history": ["session"]
+    "session-close": [
+      "session"
+    ],
+    "profile-create": [
+      "session",
+      "attendee_id",
+      "display_name"
+    ],
+    "reserve": [
+      "session",
+      "request_id",
+      "tier_id",
+      "quantity",
+      "discount_code"
+    ],
+    "cart-create": [
+      "session",
+      "cart_id"
+    ],
+    "cart-add": [
+      "session",
+      "cart_id",
+      "hold_id"
+    ],
+    "cart-remove": [
+      "session",
+      "cart_id",
+      "hold_id"
+    ],
+    "checkout": [
+      "session",
+      "cart_id",
+      "order_id"
+    ],
+    "test-payment": [
+      "session",
+      "order_id",
+      "payment_id"
+    ],
+    "badge-issue": [
+      "session",
+      "order_id",
+      "hold_id",
+      "slot"
+    ],
+    "history": [
+      "session"
+    ],
+    "profile-current": [
+      "session"
+    ],
+    "recovery-begin": [],
+    "recovery-complete": [
+      "challenge"
+    ],
+    "order-lines": [
+      "session",
+      "order_id"
+    ]
   },
   "payment_mode": "synthetic-only; no card data, no live funds",
   "failure": "No stale availability or mutation on unverified dependency; protected operation fails closed"

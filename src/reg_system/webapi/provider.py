@@ -12,10 +12,14 @@ from ..orders import Orders
 from ..payments import Checkout,Settlement,SyntheticRail
 from ..badges import Badges
 from ..badges.credential import BadgeCredential
+from ..portal.domain import Portal
 
 CLIENT="website-attendee"
 FIELDS={
     "onboard": (), "session-open": (), "session-close": ("session",),
+    "profile-current": ("session",),
+    "recovery-begin": (), "recovery-complete": ("challenge",),
+    "order-lines": ("session","order_id"),
     "profile-create": ("session","attendee_id","display_name"),
     "reserve": ("session","request_id","tier_id","quantity","discount_code"),
     "cart-create": ("session","cart_id"),
@@ -76,6 +80,12 @@ class RegistrationProvider:
                 if command=="session-open":
                     session=authority.open_session(token,CLIENT)
                     return (200,{"session":session.secret,"expires_at_epoch":session.expires}) if session else (409,{"code":"SESSION_LIMIT"})
+                if command=="recovery-begin":
+                    state=authority.begin_recovery(token)
+                    return (200,{"challenge":state}) if state else (409,{"code":"RECOVERY_LIMIT"})
+                if command=="recovery-complete":
+                    result=authority.complete_recovery(body["challenge"],token)
+                    return (200,{"state":result}) if result=="recovered" else (403,{"code":"DENIED"})
                 session=body["session"]
                 p=authority.session_principal(session,token,CLIENT)
                 if command=="session-close":
@@ -83,6 +93,16 @@ class RegistrationProvider:
                     return 200,{"state":"closed"}
                 args=(session,token,CLIENT,scope)
                 repo=RegRepository(store)
+                if command=="profile-current":
+                    if "reg.attendee.read-self" not in p.scopes:return 403,{"code":"DENIED"}
+                    row=store.connection.execute("SELECT id FROM attendees WHERE org_id=? AND event_id=? AND actor_id=?",
+                                                 (scope.org_id,scope.event_id,p.actor_id)).fetchone()
+                    if row is None:return 200,{"profile":None,"consents":[]}
+                    view=Portal(authority,clock=self.clock).profile_view(*args,row[0])
+                    if view is None:return 403,{"code":"DENIED"}
+                    consents=store.connection.execute("SELECT h.purpose,h.policy_version,h.state,h.revision FROM consent_history h WHERE h.attendee_id=? "
+                        "AND h.revision=(SELECT max(c.revision) FROM consent_history c WHERE c.attendee_id=h.attendee_id AND c.purpose=h.purpose) ORDER BY h.purpose",(row[0],)).fetchall()
+                    return 200,{"profile":view,"consents":[dict(zip(("purpose","policy_version","state","revision"),r)) for r in consents]}
                 if command=="profile-create":
                     if repo.refresh_event(scope,self.staff,self.now()) not in ("created","refreshed"):
                         return 503,{"code":"UNAVAILABLE"}
@@ -124,6 +144,12 @@ class RegistrationProvider:
             if self.badge is None:return {"state":"badge-unavailable"}
             # Attendee-only issue path; no staff authority is installed in this adapter.
             return Badges(store,authority,None,self.staff,self.badge,clock=self.clock).issue(*args,body["order_id"],body["hold_id"],body["slot"])
+        if command=="order-lines":
+            order=orders.read(*args,body["order_id"])
+            if order is None:return None
+            rows=store.connection.execute("SELECT hold_id,quantity FROM order_lines WHERE order_id=? ORDER BY hold_id LIMIT 21",(body["order_id"],)).fetchall()
+            if len(rows)>20:raise DomainError("ORDER_LIMIT")
+            return {"order_id":body["order_id"],"state":order["state"],"lines":[{"hold_id":r[0],"quantity":r[1]} for r in rows]}
         if command=="history":
             rows=store.connection.execute("SELECT id FROM reg_orders WHERE org_id=? AND event_id=? AND actor_id=? ORDER BY id LIMIT 101",
                                           (scope.org_id,scope.event_id,principal.actor_id)).fetchall()
