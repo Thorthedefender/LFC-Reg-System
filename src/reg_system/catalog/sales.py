@@ -23,7 +23,7 @@ class CatalogSales:
         row=db.execute("SELECT capacity FROM ticket_pools WHERE id=?",(pool,)).fetchone()
         if row is None:return 0
         reserved=db.execute("SELECT coalesce(sum(h.quantity),0) FROM ticket_holds h WHERE h.pool_id=? AND h.expires_at>? AND h.state='held' AND NOT EXISTS(SELECT 1 FROM order_lines l WHERE l.hold_id=h.id)",(pool,now)).fetchone()[0]
-        ordered=db.execute("SELECT coalesce(sum(l.quantity),0) FROM order_lines l JOIN reg_orders o ON o.id=l.order_id WHERE l.pool_id=? AND (o.state='confirmed' OR (o.state='pending' AND o.expires_at>?))",(pool,now)).fetchone()[0]
+        ordered=db.execute("SELECT coalesce(sum(l.quantity),0) FROM order_lines l JOIN reg_orders o ON o.id=l.order_id WHERE l.pool_id=? AND (o.state='confirmed' OR (o.state='pending' AND (o.expires_at>? OR EXISTS(SELECT 1 FROM payment_intents p WHERE p.order_id=o.id AND p.state='pending'))))",(pool,now)).fetchone()[0]
         return max(0,row[0]-reserved-ordered)
 
     def public_catalog(self,scope):
@@ -72,7 +72,7 @@ class CatalogSales:
                                 (scope.org_id,scope.event_id,tier_id,discount_code,now,now)).fetchone()
                 if not deal:return {"status":"discount-unavailable"}
                 uses=db.execute("SELECT count(*) FROM ticket_holds h WHERE h.discount_id=? AND h.state='held' AND h.expires_at>? AND NOT EXISTS(SELECT 1 FROM order_lines l WHERE l.hold_id=h.id)",(deal[0],now)).fetchone()[0]
-                uses+=db.execute("SELECT count(*) FROM order_lines l JOIN reg_orders o ON o.id=l.order_id WHERE l.discount_id=? AND (o.state='confirmed' OR (o.state='pending' AND o.expires_at>?))",(deal[0],now)).fetchone()[0]
+                uses+=db.execute("SELECT count(*) FROM order_lines l JOIN reg_orders o ON o.id=l.order_id WHERE l.discount_id=? AND (o.state='confirmed' OR (o.state='pending' AND (o.expires_at>? OR EXISTS(SELECT 1 FROM payment_intents p WHERE p.order_id=o.id AND p.state='pending'))))",(deal[0],now)).fetchone()[0]
                 if uses>=deal[3]:return {"status":"discount-unavailable"}
                 discount=round_ratio(subtotal,deal[2],10000) if deal[1]=="basis-points" else Money(min(deal[2],subtotal.amount_minor),"USD")
                 discount_id=deal[0]

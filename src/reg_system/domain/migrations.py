@@ -39,6 +39,13 @@ MIGRATIONS=(
         "CREATE INDEX order_lines_pool ON order_lines(pool_id,order_id)",
         "CREATE INDEX orders_scope ON reg_orders(org_id,event_id,actor_id)",
     )),
+    Migration(6,"Signed synthetic checkout settlement ledger and refunds",(
+        "CREATE TABLE payment_intents(id TEXT PRIMARY KEY,org_id TEXT NOT NULL,event_id TEXT NOT NULL,order_id TEXT UNIQUE NOT NULL REFERENCES reg_orders(id),actor_id TEXT NOT NULL REFERENCES attendee_accounts(actor_id),total_minor INTEGER NOT NULL CHECK(total_minor>0),captured_minor INTEGER NOT NULL CHECK(captured_minor>=0 AND captured_minor<=total_minor),refunded_minor INTEGER NOT NULL CHECK(refunded_minor>=0 AND refunded_minor<=captured_minor),sequence INTEGER NOT NULL CHECK(sequence>=0),state TEXT NOT NULL CHECK(state IN ('pending','declined','captured','refunded')),capture_request_id TEXT UNIQUE NOT NULL,FOREIGN KEY(org_id,event_id) REFERENCES event_refs(org_id,event_id))",
+        "CREATE TABLE refund_requests(id TEXT PRIMARY KEY,payment_id TEXT NOT NULL REFERENCES payment_intents(id),org_id TEXT NOT NULL,event_id TEXT NOT NULL,requester_id TEXT NOT NULL,approver_id TEXT,approval_id TEXT UNIQUE,amount_minor INTEGER NOT NULL CHECK(amount_minor>0),sequence INTEGER NOT NULL,expires_at INTEGER NOT NULL,state TEXT NOT NULL CHECK(state IN ('requested','approved','submitted','settled')),FOREIGN KEY(org_id,event_id) REFERENCES event_refs(org_id,event_id))",
+        "CREATE TABLE settlement_events(id TEXT PRIMARY KEY,request_id TEXT UNIQUE NOT NULL,payment_id TEXT NOT NULL REFERENCES payment_intents(id),sequence INTEGER NOT NULL,kind TEXT NOT NULL CHECK(kind IN ('capture','decline','refund')),amount_minor INTEGER NOT NULL CHECK(amount_minor>=0),body BLOB NOT NULL,signature BLOB NOT NULL,UNIQUE(payment_id,sequence))",
+        "CREATE TABLE ledger_postings(event_id TEXT NOT NULL REFERENCES settlement_events(id),account TEXT NOT NULL CHECK(account IN ('synthetic_clearing','synthetic_sales')),amount_minor INTEGER NOT NULL,PRIMARY KEY(event_id,account))",
+        "CREATE INDEX refunds_pending ON refund_requests(payment_id,state)",
+    )),
 )
 
 

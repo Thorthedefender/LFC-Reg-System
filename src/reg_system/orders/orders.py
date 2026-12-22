@@ -65,7 +65,9 @@ class Orders:
         if not row:return None
         keys=("cart_id","subtotal_minor","discount_minor","tax_minor","fee_minor","total_minor","policy_version","expires_at","state")
         result=dict(zip(keys,row,strict=True))
-        if result["state"]=="pending" and result["expires_at"]<=now:result["state"]="expired"
+        if result["state"]=="pending" and result["expires_at"]<=now:
+            pending=db.execute("SELECT 1 FROM payment_intents WHERE order_id=? AND state='pending'",(order_id,)).fetchone()
+            if not pending:result["state"]="expired"
         result.update(order_id=order_id,currency="USD")
         return result
 
@@ -118,5 +120,6 @@ class Orders:
             row=self._order(db,order_id,scope,p.actor_id,self.now())
             if not row:return "denied"
             if row["state"]!="pending":return row["state"]
+            if db.execute("SELECT 1 FROM payment_intents WHERE order_id=? AND state='pending'",(order_id,)).fetchone():return "payment-pending"
             db.execute("UPDATE reg_orders SET state='cancelled' WHERE id=? AND state='pending'",(order_id,))
             return "cancelled"
