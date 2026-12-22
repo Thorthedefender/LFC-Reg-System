@@ -94,3 +94,18 @@ class CatalogAdmin:
             db.execute("INSERT INTO ticket_discounts VALUES(?,?,?,?,?,?,?,?,?,?)",(discount_id,*values))
             self.audit(db,principal,scope,tier_id)
             return "created"
+
+    def fee_policy(self,token,scope,version,tax_bps,fee_minor):
+        # Explicit synthetic configuration only; no assumption about lawful jurisdictional tax.
+        if any(type(v) is not int for v in (version,tax_bps,fee_minor)) or not 1<=version<=10000 or not 0<=tax_bps<=10000 or not 0<=fee_minor<=MAX_PRICE:
+            raise DomainError("INVALID_FEE_POLICY")
+        principal=self.require(token,scope,scope.event_id)
+        with self.store.transaction() as db:
+            if not db.execute("SELECT 1 FROM event_refs WHERE org_id=? AND event_id=? AND state='published'",(scope.org_id,scope.event_id)).fetchone():return "event-unavailable"
+            old=db.execute("SELECT tax_bps,fee_minor FROM fee_policies WHERE org_id=? AND event_id=? AND version=?",(scope.org_id,scope.event_id,version)).fetchone()
+            if old:return "created" if old==(tax_bps,fee_minor) else "conflict"
+            previous=db.execute("SELECT coalesce(max(version),0) FROM fee_policies WHERE org_id=? AND event_id=?",(scope.org_id,scope.event_id)).fetchone()[0]
+            if version!=previous+1:return "revision-conflict"
+            db.execute("INSERT INTO fee_policies VALUES(?,?,?,?,?)",(scope.org_id,scope.event_id,version,tax_bps,fee_minor))
+            self.audit(db,principal,scope,scope.event_id)
+            return "created"
