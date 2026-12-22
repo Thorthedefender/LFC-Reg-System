@@ -14,6 +14,13 @@ MIGRATIONS=(
         "CREATE INDEX consent_scope ON consent_history(org_id,event_id,attendee_id,purpose,revision)",
         "CREATE INDEX retention_review ON attendees(org_id,event_id,retention_review_at)",
     )),
+    Migration(3,"Verified attendee accounts, sessions and recovery handoffs",(
+        "CREATE TABLE attendee_accounts(actor_id TEXT PRIMARY KEY, issuer TEXT NOT NULL, subject TEXT NOT NULL, state TEXT NOT NULL CHECK(state IN ('active','disabled')), generation INTEGER NOT NULL CHECK(generation>=0), min_issued_at INTEGER NOT NULL, UNIQUE(issuer,subject))",
+        "CREATE TABLE attendee_sessions(digest TEXT PRIMARY KEY, actor_id TEXT NOT NULL REFERENCES attendee_accounts(actor_id), client TEXT NOT NULL, generation INTEGER NOT NULL, expires_at INTEGER NOT NULL, revoked INTEGER NOT NULL CHECK(revoked IN (0,1)))",
+        "CREATE TABLE attendee_recoveries(digest TEXT PRIMARY KEY, actor_id TEXT NOT NULL REFERENCES attendee_accounts(actor_id), created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, consumed INTEGER NOT NULL CHECK(consumed IN (0,1)))",
+        "CREATE TABLE attendee_identity_events(id TEXT PRIMARY KEY, actor_id TEXT NOT NULL REFERENCES attendee_accounts(actor_id), kind TEXT NOT NULL CHECK(kind IN ('verified','session-opened','session-closed','recovery-started','recovered')), timestamp INTEGER NOT NULL)",
+        "CREATE INDEX sessions_actor ON attendee_sessions(actor_id,generation,expires_at)",
+    )),
 )
 
 
