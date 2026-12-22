@@ -51,6 +51,14 @@ MIGRATIONS=(
         "CREATE TABLE privacy_requests(id TEXT PRIMARY KEY,org_id TEXT NOT NULL,event_id TEXT NOT NULL,attendee_id TEXT NOT NULL,actor_id TEXT NOT NULL REFERENCES attendee_accounts(actor_id),kind TEXT NOT NULL CHECK(kind IN ('export-review','delete-review')),created_at TEXT NOT NULL,state TEXT NOT NULL CHECK(state IN ('pending','reviewed')),FOREIGN KEY(org_id,event_id,attendee_id) REFERENCES attendees(org_id,event_id,id))",
         "CREATE INDEX privacy_scope ON privacy_requests(org_id,event_id,actor_id)",
     )),
+    Migration(8,"Badge allocation, signed credential revision and online scan audit",(
+        "CREATE TABLE badges(id TEXT PRIMARY KEY,org_id TEXT NOT NULL,event_id TEXT NOT NULL,order_id TEXT NOT NULL REFERENCES reg_orders(id),hold_id TEXT NOT NULL REFERENCES order_lines(hold_id),slot INTEGER NOT NULL CHECK(slot>=1),actor_id TEXT NOT NULL REFERENCES attendee_accounts(actor_id),revision INTEGER NOT NULL CHECK(revision>=1),checked_in_at TEXT,UNIQUE(order_id,hold_id,slot),FOREIGN KEY(org_id,event_id) REFERENCES event_refs(org_id,event_id))",
+        "CREATE TABLE badge_credentials(id TEXT PRIMARY KEY,badge_id TEXT NOT NULL REFERENCES badges(id),revision INTEGER NOT NULL,issued_at TEXT NOT NULL,expires_at TEXT NOT NULL,token_sha256 TEXT UNIQUE NOT NULL,state TEXT NOT NULL CHECK(state IN ('active','revoked')),UNIQUE(badge_id,revision))",
+        "CREATE TABLE badge_scans(id TEXT PRIMARY KEY,org_id TEXT NOT NULL,event_id TEXT NOT NULL,actor_id TEXT NOT NULL,badge_id TEXT REFERENCES badges(id),token_sha256 TEXT NOT NULL,scanned_at TEXT NOT NULL,result TEXT NOT NULL,FOREIGN KEY(org_id,event_id) REFERENCES event_refs(org_id,event_id))",
+        "CREATE UNIQUE INDEX badge_one_active ON badge_credentials(badge_id) WHERE state='active'",
+        "CREATE INDEX scans_scope ON badge_scans(org_id,event_id,scanned_at)",
+        "CREATE TABLE badge_reissues(id TEXT PRIMARY KEY,badge_id TEXT NOT NULL REFERENCES badges(id),actor_id TEXT NOT NULL,revision INTEGER NOT NULL)",
+    )),
 )
 
 
@@ -71,7 +79,7 @@ def verify_schema(store):
     try:
         rows=store.connection.execute("SELECT number,checksum FROM lfc_schema_migrations ORDER BY number").fetchall()
         expected=[(m.number,m.checksum()) for m in MIGRATIONS]
-        required={re.match(r"CREATE (?:TABLE|INDEX) ([A-Za-z0-9_]+)", ddl).group(1):ddl for m in MIGRATIONS for ddl in m.statements}
+        required={re.match(r"CREATE (?:TABLE|(?:UNIQUE )?INDEX) ([A-Za-z0-9_]+)", ddl).group(1):ddl for m in MIGRATIONS for ddl in m.statements}
         actual=dict(store.connection.execute("SELECT name,sql FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' AND name NOT LIKE 'lfc_%'").fetchall())
         audit=store.connection.execute("SELECT sql FROM sqlite_schema WHERE name='lfc_audit_v1'").fetchone()
         return rows==expected and required==actual and audit==('CREATE TABLE lfc_audit_v1(id TEXT PRIMARY KEY, provider TEXT NOT NULL, payload BLOB NOT NULL)',) and store.connection.execute("PRAGMA foreign_key_check").fetchone() is None and store.connection.execute("PRAGMA integrity_check").fetchall()==[("ok",)]
