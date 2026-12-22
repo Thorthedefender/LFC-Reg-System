@@ -174,7 +174,7 @@ class AttendeeAuthority:
         if READ_SELF not in principal.scopes:
             raise DomainError("ATTENDEE_PERMISSION_DENIED")
         # Trusted self-onboarding only, no caller-supplied actor ID; no external HTTP endpoint.
-        return self.repo.create_profile(scope,attendee_id,principal.actor_id,display_name,review_at,now)
+        return self.repo.create_profile(scope,attendee_id,principal.actor_id,display_name,review_at,now,guard=lambda:self.assert_live_session(principal,secret,client))
 
     def read_profile(self,secret,token,client,scope,attendee_id):
         principal=self.session_principal(secret,token,client)

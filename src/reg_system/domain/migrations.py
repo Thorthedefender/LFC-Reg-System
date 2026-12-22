@@ -46,6 +46,11 @@ MIGRATIONS=(
         "CREATE TABLE ledger_postings(event_id TEXT NOT NULL REFERENCES settlement_events(id),account TEXT NOT NULL CHECK(account IN ('synthetic_clearing','synthetic_sales')),amount_minor INTEGER NOT NULL,PRIMARY KEY(event_id,account))",
         "CREATE INDEX refunds_pending ON refund_requests(payment_id,state)",
     )),
+    Migration(7,"Attendee profile changes and privacy review requests",(
+        "CREATE TABLE profile_changes(attendee_id TEXT NOT NULL REFERENCES attendees(id),revision INTEGER NOT NULL CHECK(revision>=1),field TEXT NOT NULL CHECK(field='display-name'),occurred_at TEXT NOT NULL,PRIMARY KEY(attendee_id,revision))",
+        "CREATE TABLE privacy_requests(id TEXT PRIMARY KEY,org_id TEXT NOT NULL,event_id TEXT NOT NULL,attendee_id TEXT NOT NULL,actor_id TEXT NOT NULL REFERENCES attendee_accounts(actor_id),kind TEXT NOT NULL CHECK(kind IN ('export-review','delete-review')),created_at TEXT NOT NULL,state TEXT NOT NULL CHECK(state IN ('pending','reviewed')),FOREIGN KEY(org_id,event_id,attendee_id) REFERENCES attendees(org_id,event_id,id))",
+        "CREATE INDEX privacy_scope ON privacy_requests(org_id,event_id,actor_id)",
+    )),
 )
 
 

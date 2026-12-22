@@ -1,0 +1,825 @@
+{
+  "openapi": "3.1.1",
+  "info": {
+    "title": "Reg attendee portal domain API",
+    "version": "1.0.0"
+  },
+  "x-lfc-provider": "LFC-Reg-System",
+  "x-lfc-capabilities": [
+    "reg.portal.self",
+    "reg.receipt.read"
+  ],
+  "components": {
+    "schemas": {
+      "Session": {
+        "type": "object",
+        "properties": {
+          "session": {
+            "type": "string",
+            "minLength": 43,
+            "maxLength": 43
+          },
+          "client": {
+            "type": "string",
+            "enum": [
+              "website-attendee",
+              "reference-test"
+            ]
+          }
+        },
+        "required": [
+          "session",
+          "client"
+        ],
+        "additionalProperties": false
+      },
+      "Profile": {
+        "type": "object",
+        "properties": {
+          "attendee_id": {
+            "type": "string",
+            "format": "lfc-uuid"
+          },
+          "display_name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "retention_review_at": {
+            "type": "string",
+            "format": "lfc-utc-millis"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "status_label": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          }
+        },
+        "required": [
+          "attendee_id",
+          "display_name",
+          "retention_review_at",
+          "revision",
+          "status_label"
+        ],
+        "additionalProperties": false
+      },
+      "Order": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "format": "lfc-uuid"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "expired",
+              "confirmed",
+              "cancelled"
+            ]
+          },
+          "status_label": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "payment_status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "not-required",
+              "captured",
+              "refunded",
+              "declined",
+              "unavailable"
+            ]
+          },
+          "receipt_available": {
+            "type": "boolean"
+          },
+          "currency": {
+            "type": "string",
+            "enum": [
+              "USD"
+            ]
+          },
+          "subtotal_minor": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "discount_minor": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "tax_minor": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "fee_minor": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "total_minor": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "items": {
+            "type": "array",
+            "maxItems": 20,
+            "items": {
+              "type": "object",
+              "properties": {
+                "tier_id": {
+                  "type": "string",
+                  "format": "lfc-uuid"
+                },
+                "label": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 100
+                },
+                "quantity": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 10
+                },
+                "subtotal_minor": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "discount_minor": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "total_minor": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                }
+              },
+              "required": [
+                "tier_id",
+                "label",
+                "quantity",
+                "subtotal_minor",
+                "discount_minor",
+                "total_minor"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "captured_minor": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "refunded_minor": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "net_paid_minor": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "order_id",
+          "status",
+          "status_label",
+          "payment_status",
+          "receipt_available",
+          "currency",
+          "subtotal_minor",
+          "discount_minor",
+          "tax_minor",
+          "fee_minor",
+          "total_minor",
+          "items",
+          "captured_minor",
+          "refunded_minor",
+          "net_paid_minor"
+        ],
+        "additionalProperties": false
+      },
+      "Change": {
+        "type": "object",
+        "properties": {
+          "session": {
+            "type": "string",
+            "minLength": 43,
+            "maxLength": 43
+          },
+          "client": {
+            "type": "string",
+            "enum": [
+              "website-attendee",
+              "reference-test"
+            ]
+          },
+          "display_name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "expected_revision": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "session",
+          "client",
+          "display_name",
+          "expected_revision"
+        ],
+        "additionalProperties": false
+      },
+      "Consent": {
+        "type": "object",
+        "properties": {
+          "session": {
+            "type": "string",
+            "minLength": 43,
+            "maxLength": 43
+          },
+          "client": {
+            "type": "string",
+            "enum": [
+              "website-attendee",
+              "reference-test"
+            ]
+          },
+          "purpose": {
+            "type": "string",
+            "enum": [
+              "registration-terms",
+              "optional-updates"
+            ]
+          },
+          "policy_version": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "granted",
+              "withdrawn"
+            ]
+          },
+          "expected_revision": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "session",
+          "client",
+          "purpose",
+          "policy_version",
+          "state",
+          "expected_revision"
+        ],
+        "additionalProperties": false
+      },
+      "Privacy": {
+        "type": "object",
+        "properties": {
+          "session": {
+            "type": "string",
+            "minLength": 43,
+            "maxLength": 43
+          },
+          "client": {
+            "type": "string",
+            "enum": [
+              "website-attendee",
+              "reference-test"
+            ]
+          },
+          "request_id": {
+            "type": "string",
+            "format": "lfc-uuid"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "export-review",
+              "delete-review"
+            ]
+          }
+        },
+        "required": [
+          "session",
+          "client",
+          "request_id",
+          "kind"
+        ],
+        "additionalProperties": false
+      },
+      "Outcome": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "status_label": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          }
+        },
+        "required": [
+          "status",
+          "status_label"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "securitySchemes": {
+      "attendeeBearer": {
+        "type": "http",
+        "scheme": "bearer"
+      }
+    }
+  },
+  "paths": {
+    "/attendee/v1/orgs/{org_id}/events/{event_id}/orders/{resource_id}/view": {
+      "post": {
+        "operationId": "orderView",
+        "security": [
+          {
+            "attendeeBearer": []
+          }
+        ],
+        "x-lfc-permissions": [
+          "reg.order.read-self"
+        ],
+        "parameters": [
+          {
+            "name": "org_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "lfc-uuid"
+            }
+          },
+          {
+            "name": "event_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "lfc-uuid"
+            }
+          },
+          {
+            "name": "resource_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "lfc-uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Session"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Owning attendee projection or result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Order"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request"
+          },
+          "403": {
+            "description": "Denied"
+          },
+          "404": {
+            "description": "Not found or not owned"
+          },
+          "503": {
+            "description": "Unavailable"
+          }
+        }
+      }
+    },
+    "/attendee/v1/orgs/{org_id}/events/{event_id}/orders/{resource_id}/cancel": {
+      "post": {
+        "operationId": "cancelOrder",
+        "security": [
+          {
+            "attendeeBearer": []
+          }
+        ],
+        "x-lfc-permissions": [
+          "reg.order.read-self"
+        ],
+        "parameters": [
+          {
+            "name": "org_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "lfc-uuid"
+            }
+          },
+          {
+            "name": "event_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "lfc-uuid"
+            }
+          },
+          {
+            "name": "resource_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "lfc-uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Session"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Owning attendee projection or result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Outcome"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request"
+          },
+          "403": {
+            "description": "Denied"
+          },
+          "404": {
+            "description": "Not found or not owned"
+          },
+          "503": {
+            "description": "Unavailable"
+          }
+        }
+      }
+    },
+    "/attendee/v1/orgs/{org_id}/events/{event_id}/profiles/{resource_id}/view": {
+      "post": {
+        "operationId": "profileView",
+        "security": [
+          {
+            "attendeeBearer": []
+          }
+        ],
+        "x-lfc-permissions": [
+          "reg.attendee.read-self"
+        ],
+        "parameters": [
+          {
+            "name": "org_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "lfc-uuid"
+            }
+          },
+          {
+            "name": "event_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "lfc-uuid"
+            }
+          },
+          {
+            "name": "resource_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "lfc-uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Session"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Owning attendee projection or result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Profile"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request"
+          },
+          "403": {
+            "description": "Denied"
+          },
+          "404": {
+            "description": "Not found or not owned"
+          },
+          "503": {
+            "description": "Unavailable"
+          }
+        }
+      }
+    },
+    "/attendee/v1/orgs/{org_id}/events/{event_id}/profiles/{resource_id}/change": {
+      "post": {
+        "operationId": "changeProfile",
+        "security": [
+          {
+            "attendeeBearer": []
+          }
+        ],
+        "x-lfc-permissions": [
+          "reg.attendee.read-self"
+        ],
+        "parameters": [
+          {
+            "name": "org_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "lfc-uuid"
+            }
+          },
+          {
+            "name": "event_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "lfc-uuid"
+            }
+          },
+          {
+            "name": "resource_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "lfc-uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Change"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Owning attendee projection or result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Outcome"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request"
+          },
+          "403": {
+            "description": "Denied"
+          },
+          "404": {
+            "description": "Not found or not owned"
+          },
+          "503": {
+            "description": "Unavailable"
+          }
+        }
+      }
+    },
+    "/attendee/v1/orgs/{org_id}/events/{event_id}/profiles/{resource_id}/consent": {
+      "post": {
+        "operationId": "changeConsent",
+        "security": [
+          {
+            "attendeeBearer": []
+          }
+        ],
+        "x-lfc-permissions": [
+          "reg.attendee.read-self"
+        ],
+        "parameters": [
+          {
+            "name": "org_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "lfc-uuid"
+            }
+          },
+          {
+            "name": "event_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "lfc-uuid"
+            }
+          },
+          {
+            "name": "resource_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "lfc-uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Consent"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Owning attendee projection or result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Outcome"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request"
+          },
+          "403": {
+            "description": "Denied"
+          },
+          "404": {
+            "description": "Not found or not owned"
+          },
+          "503": {
+            "description": "Unavailable"
+          }
+        }
+      }
+    },
+    "/attendee/v1/orgs/{org_id}/events/{event_id}/profiles/{resource_id}/privacy": {
+      "post": {
+        "operationId": "privacyRequest",
+        "security": [
+          {
+            "attendeeBearer": []
+          }
+        ],
+        "x-lfc-permissions": [
+          "reg.attendee.read-self"
+        ],
+        "parameters": [
+          {
+            "name": "org_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "lfc-uuid"
+            }
+          },
+          {
+            "name": "event_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "lfc-uuid"
+            }
+          },
+          {
+            "name": "resource_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "lfc-uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Privacy"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Owning attendee projection or result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Outcome"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request"
+          },
+          "403": {
+            "description": "Denied"
+          },
+          "404": {
+            "description": "Not found or not owned"
+          },
+          "503": {
+            "description": "Unavailable"
+          }
+        }
+      }
+    }
+  }
+}

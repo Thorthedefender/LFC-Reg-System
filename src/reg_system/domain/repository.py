@@ -49,11 +49,12 @@ class RegRepository:
                                           (scope.org_id,scope.event_id)).fetchone()
         return dict(zip(("event_id","org_id","label","starts_at","ends_at","state","revision","contract_version","fetched_at"),row,strict=True)) if row else None
 
-    def create_profile(self,scope,attendee_id,actor_id,display_name,retention_review_at,now):
+    def create_profile(self,scope,attendee_id,actor_id,display_name,retention_review_at,now,*,guard=None):
         self._scope(scope);identifier(attendee_id);identifier(actor_id);label(display_name)
         if parse_timestamp(retention_review_at)<=parse_timestamp(now):
             raise DomainError("INVALID_RETENTION_REVIEW")
         with self.store.transaction() as db:
+            if guard is not None:guard()
             event=db.execute("SELECT state FROM event_refs WHERE org_id=? AND event_id=?",(scope.org_id,scope.event_id)).fetchone()
             if not event or event[0]!="published":
                 return "event-unavailable"
@@ -65,11 +66,12 @@ class RegRepository:
         row=self.store.connection.execute("SELECT id,display_name,retention_review_at FROM attendees WHERE org_id=? AND event_id=? AND id=? AND actor_id=?",(scope.org_id,scope.event_id,attendee_id,actor_id)).fetchone()
         return dict(zip(("id","display_name","retention_review_at"),row,strict=True)) if row else None
 
-    def consent(self,scope,attendee_id,actor_id,purpose,policy_version,state,occurred_at,expected_revision):
+    def consent(self,scope,attendee_id,actor_id,purpose,policy_version,state,occurred_at,expected_revision,*,guard=None):
         self._scope(scope);identifier(attendee_id);identifier(actor_id);label(policy_version);parse_timestamp(occurred_at)
         if purpose not in _PURPOSES or state not in ("granted","withdrawn") or type(expected_revision) is not int or expected_revision<0:
             raise DomainError("INVALID_CONSENT")
         with self.store.transaction() as db:
+            if guard is not None:guard()
             row=db.execute("SELECT 1 FROM attendees WHERE org_id=? AND event_id=? AND id=? AND actor_id=?",
                            (scope.org_id,scope.event_id,attendee_id,actor_id)).fetchone()
             if not row:return "denied"
