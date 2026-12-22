@@ -59,6 +59,9 @@ MIGRATIONS=(
         "CREATE INDEX scans_scope ON badge_scans(org_id,event_id,scanned_at)",
         "CREATE TABLE badge_reissues(id TEXT PRIMARY KEY,badge_id TEXT NOT NULL REFERENCES badges(id),actor_id TEXT NOT NULL,revision INTEGER NOT NULL)",
     )),
+    Migration(9,"Scoped staff export approval records",(
+        "CREATE TABLE staff_export_requests(id TEXT PRIMARY KEY,org_id TEXT NOT NULL,event_id TEXT NOT NULL,requester_id TEXT NOT NULL,approver_id TEXT,approval_id TEXT UNIQUE,expires_at INTEGER NOT NULL,state TEXT NOT NULL CHECK(state IN ('requested','approved','consumed')),FOREIGN KEY(org_id,event_id) REFERENCES event_refs(org_id,event_id))",
+    )),
 )
 
 

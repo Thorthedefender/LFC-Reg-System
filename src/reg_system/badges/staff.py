@@ -19,7 +19,7 @@ class BadgeDirectory:
 
 class BadgeStaff:
     def __init__(self,trust,introspector,directory,grants,*,clock,profile):
-        if profile!="test" or trust.realm!="staff" or type(directory) is not BadgeDirectory:
+        if profile!="test" or trust.realm!="staff" or not callable(getattr(directory,"resolve",None)):
             raise DomainError("TEST_BADGE_STAFF_REQUIRED")
         self.validator=IdentityValidator(trust,introspector,directory,clock=clock)
         self.policy=ProviderPolicy("LFC-Reg-System",trust.audience,{"staff":trust.issuer})
