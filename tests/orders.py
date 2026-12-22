@@ -76,7 +76,7 @@ def run(candidate,staff_package):
                 self.addCleanup(close)
                 self.client=StaffEventClient(f"https://127.0.0.1:{server.server_port}",lambda:SecretValue(token.encode()),TlsClientPolicy(ca_file=cert),profile="test")
                 self.reg=LocalStore(StoreConfig(self.reg_root,"LFC-Reg-System","test"));self.addCleanup(self.reg.close)
-                self.assertEqual(migrate(self.reg)["applied"],[1,2,3,4,5,6,7,8,9,10]);self.repo=RegRepository(self.reg)
+                self.assertEqual(migrate(self.reg)["applied"],[1,2,3,4,5,6,7,8,9,10,11]);self.repo=RegRepository(self.reg)
                 self.repo.refresh_event(self.scope,self.client,"2027-01-01T00:00:00.000Z")
                 self.epoch=1800000000
                 self.clock=lambda:self.epoch
