@@ -35,6 +35,7 @@ def run(candidate,staff_package):
         from reg_system.orders import Orders
         from reg_system.badges import Badges,BadgeStaff,BadgeDirectory
         from reg_system.desk import DeskProvider,DeskServer
+        from reg_system.portal.domain import Portal
         from reg_system.payments import SyntheticRail,Settlement,Checkout
         from lfc_foundation.identity import SubjectBinding
         from lfc_foundation.communication import ApiClient,HttpTransport,RetryPolicy,CommunicationError
@@ -84,7 +85,7 @@ def run(candidate,staff_package):
                 self.addCleanup(close)
                 self.client=StaffEventClient(f"https://127.0.0.1:{server.server_port}",lambda:SecretValue(token.encode()),TlsClientPolicy(ca_file=cert),profile="test")
                 self.reg=LocalStore(StoreConfig(self.reg_root,"LFC-Reg-System","test"));self.addCleanup(self.reg.close)
-                self.assertEqual(migrate(self.reg)["applied"],[1,2,3,4,5,6,7,8,9,10]);self.repo=RegRepository(self.reg)
+                self.assertEqual(migrate(self.reg)["applied"],[1,2,3,4,5,6,7,8,9,10,11]);self.repo=RegRepository(self.reg)
                 self.repo.refresh_event(self.scope,self.client,"2027-01-01T00:00:00.000Z")
                 self.epoch=1800000000
                 self.clock=lambda:self.epoch
@@ -193,6 +194,18 @@ def run(candidate,staff_package):
                         self.assertEqual(call("checkin",scan,{"credential":reissue["credential"]})["status"],"confirmed")
                         self.assertEqual(call("cancel-pending",pending_order)["status"],"cancelled")
                         self.assertEqual(call("cancel-pending",paid_order)["status"],"confirmed")
+                        privacy_request=new_id()
+                        self.assertEqual(Portal(self.auth,clock=self.clock).privacy(session.secret,access,session.client,self.scope,attendee,privacy_request,"delete-review")["status"],"pending")
+                        queue=call("privacy-queue",self.scope.event_id)
+                        self.assertEqual(queue["requests"][0]["request_id"],privacy_request)
+                        self.assertNotIn("display_name",queue["requests"][0])
+                        with self.assertRaises(CommunicationError):call("privacy-review",privacy_request,{"decision":"delete-now"})
+                        with self.assertRaises(CommunicationError):call("privacy-queue",self.other.event_id,scope=self.other)
+                        self.assertEqual(call("privacy-review",privacy_request,{"decision":"refer-to-owner"})["status"],"reviewed")
+                        self.assertEqual(call("privacy-review",privacy_request,{"decision":"refer-to-owner"})["status"],"reviewed")
+                        self.assertEqual(call("privacy-review",privacy_request,{"decision":"retain-for-policy-review"},index=1)["status"],"conflict")
+                        self.assertEqual(call("privacy-queue",self.scope.event_id)["requests"][0]["state"],"reviewed")
+                        self.assertIsNotNone(self.reg.connection.execute("SELECT id FROM attendees WHERE id=?",(attendee,)).fetchone())
                         self.assertEqual(call("finance",self.scope.event_id)["captured_minor"],1001)
                         proof=call("settlement-status",paid_order)
                         self.assertTrue(proof["verified"]);self.assertTrue(proof["nonrefunded_settlement"])
@@ -220,6 +233,9 @@ def run(candidate,staff_package):
                             db.execute("UPDATE ledger_postings SET amount_minor=amount_minor+1 WHERE account='synthetic_clearing'")
                         self.assertFalse(call("settlement-status",paid_order)["verified"])
                         self.assertFalse(call("reconciliation",self.scope.event_id)["reconciled"])
+                        with self.reg.transaction() as db:
+                            db.execute("UPDATE ledger_postings SET amount_minor=amount_minor-1 WHERE account='synthetic_clearing'")
+                        self.assertTrue(call("reconciliation",self.scope.event_id)["reconciled"])
 
                         export=new_id()
                         self.assertEqual(call("export-request",export)["status"],"requested")
@@ -228,6 +244,18 @@ def run(candidate,staff_package):
                         result=call("export",export);self.assertEqual(len(result["attendees"]),2)
                         self.assertEqual(set(result["attendees"][0]),{"attendee_id","display_name"})
                         with self.assertRaises(CommunicationError):call("export",export)
+                        # Isolated encrypted current-schema restore: records and signed postings preserved, no real store overwritten.
+                        context=BackupContext("LFC-Reg-System",new_id(),"2027-01-15T00:00:00.000Z",VERSION,schema_digest(self.reg.connection))
+                        backup_key=SecretValue(os.urandom(32))
+                        snapshot=encrypt_snapshot(self.reg,context,backup_key)
+                        target=self.root/"full-restore"
+                        self.assertTrue(restore_snapshot(snapshot,context,backup_key,target)["ready"])
+                        with LocalStore(StoreConfig(target,"LFC-Reg-System","test")) as recovered:
+                            self.assertTrue(verify_schema(recovered))
+                            for table in ("attendees","reg_orders","payment_intents","settlement_events","ledger_postings","privacy_review_receipts"):
+                                self.assertEqual(recovered.connection.execute("SELECT count(*) FROM "+table).fetchone(),
+                                                 self.reg.connection.execute("SELECT count(*) FROM "+table).fetchone())
+
                     finally:server.shutdown();thread.join(3)
 
         result=unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.loadTestsFromTestCase(DeskTests))

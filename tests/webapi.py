@@ -83,7 +83,7 @@ def run(candidate,staff_package):
                 self.addCleanup(close)
                 self.client=StaffEventClient(f"https://127.0.0.1:{server.server_port}",lambda:SecretValue(token.encode()),TlsClientPolicy(ca_file=cert),profile="test")
                 self.reg=LocalStore(StoreConfig(self.reg_root,"LFC-Reg-System","test"));self.addCleanup(self.reg.close)
-                self.assertEqual(migrate(self.reg)["applied"],[1,2,3,4,5,6,7,8,9,10]);self.repo=RegRepository(self.reg)
+                self.assertEqual(migrate(self.reg)["applied"],[1,2,3,4,5,6,7,8,9,10,11]);self.repo=RegRepository(self.reg)
                 self.repo.refresh_event(self.scope,self.client,"2027-01-01T00:00:00.000Z")
                 self.epoch=1800000000
                 self.clock=lambda:self.epoch
@@ -139,6 +139,13 @@ def run(candidate,staff_package):
                         pub=f"/public/v1/orgs/{self.org}/events/{self.scope.event_id}/catalog"
                         path=f"/attendee/v1/orgs/{self.org}/events/{self.scope.event_id}/registration/"
                         initial=client.request("GET",pub,timeout=3).value
+                        # Bounded local TLS load across independent clients; correctness, not production throughput.
+                        def read_catalog(_):
+                            c=ApiClient(HttpTransport(f"https://127.0.0.1:{server.server_port}",tls_policy=TlsClientPolicy(ca_file=self.cert)),retry=RetryPolicy(attempts=1))
+                            return c.request("GET",pub,timeout=8).value["tiers"][0]["remaining"]
+                        with ThreadPoolExecutor(max_workers=4) as pool:
+                            self.assertEqual(list(pool.map(read_catalog,range(20))),[3]*20)
+
                         self.assertEqual(initial["tiers"][0]["remaining"],3)
                         self.assertEqual(set(initial["tiers"][0]),set(manifest["tier_fields"]))
                         subject=new_id()

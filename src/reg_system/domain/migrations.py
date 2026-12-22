@@ -68,6 +68,11 @@ MIGRATIONS=(
         "CREATE TABLE offline_lease_badges(lease_id TEXT NOT NULL REFERENCES offline_leases(id),badge_id TEXT NOT NULL REFERENCES badges(id),revision INTEGER NOT NULL,token_sha256 TEXT NOT NULL,PRIMARY KEY(lease_id,badge_id))",
         "CREATE TABLE offline_sync_results(operation_id TEXT PRIMARY KEY,lease_id TEXT NOT NULL REFERENCES offline_leases(id),fingerprint TEXT NOT NULL,status TEXT NOT NULL,code TEXT NOT NULL,revision INTEGER)",
     )),
+    Migration(11, "Non-destructive privacy review receipts", (
+        "CREATE UNIQUE INDEX privacy_requests_scope_id ON privacy_requests(org_id,event_id,id)",
+        "CREATE TABLE privacy_review_receipts(request_id TEXT PRIMARY KEY,org_id TEXT NOT NULL,event_id TEXT NOT NULL,reviewer TEXT NOT NULL,decision TEXT NOT NULL CHECK(decision IN ('retain-for-policy-review','refer-to-owner')),reviewed_at TEXT NOT NULL,FOREIGN KEY(org_id,event_id,request_id) REFERENCES privacy_requests(org_id,event_id,id))",
+        "CREATE INDEX privacy_review_scope ON privacy_review_receipts(org_id,event_id,reviewed_at)",
+    )),
 )
 
 

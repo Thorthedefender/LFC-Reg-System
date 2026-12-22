@@ -2,7 +2,7 @@
   "openapi": "3.1.1",
   "info": {
     "title": "Reg staff desk API",
-    "version": "1.1.0"
+    "version": "1.2.0"
   },
   "x-lfc-provider": "LFC-Reg-System",
   "x-lfc-capabilities": [
@@ -429,6 +429,106 @@
           "reconciled",
           "as_of",
           "pending_refund_count"
+        ],
+        "additionalProperties": false
+      },
+      "PrivacyQueue": {
+        "type": "object",
+        "properties": {
+          "requests": {
+            "type": "array",
+            "maxItems": 100,
+            "items": {
+              "type": "object",
+              "properties": {
+                "request_id": {
+                  "type": "string",
+                  "format": "lfc-uuid"
+                },
+                "attendee_id": {
+                  "type": "string",
+                  "format": "lfc-uuid"
+                },
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "export-review",
+                    "delete-review"
+                  ]
+                },
+                "created_at": {
+                  "type": "string",
+                  "format": "lfc-utc-millis"
+                },
+                "state": {
+                  "type": "string",
+                  "enum": [
+                    "pending",
+                    "reviewed"
+                  ]
+                }
+              },
+              "required": [
+                "request_id",
+                "attendee_id",
+                "kind",
+                "created_at",
+                "state"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "retention_due": {
+            "type": "array",
+            "maxItems": 100,
+            "items": {
+              "type": "object",
+              "properties": {
+                "attendee_id": {
+                  "type": "string",
+                  "format": "lfc-uuid"
+                },
+                "review_at": {
+                  "type": "string",
+                  "format": "lfc-utc-millis"
+                }
+              },
+              "required": [
+                "attendee_id",
+                "review_at"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "as_of": {
+            "type": "string",
+            "format": "lfc-utc-millis"
+          },
+          "truncated": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "requests",
+          "retention_due",
+          "as_of",
+          "truncated"
+        ],
+        "additionalProperties": false
+      },
+      "PrivacyDecision": {
+        "type": "object",
+        "properties": {
+          "decision": {
+            "type": "string",
+            "enum": [
+              "retain-for-policy-review",
+              "refer-to-owner"
+            ]
+          }
+        },
+        "required": [
+          "decision"
         ],
         "additionalProperties": false
       }
@@ -1486,6 +1586,158 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Reconciliation"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request"
+          },
+          "403": {
+            "description": "Denied"
+          },
+          "404": {
+            "description": "Unavailable"
+          },
+          "503": {
+            "description": "Unavailable"
+          }
+        }
+      }
+    },
+    "/staff/v1/orgs/{org_id}/events/{event_id}/privacy-queue/{resource_id}": {
+      "post": {
+        "operationId": "privacyQueue",
+        "security": [
+          {
+            "staffBearer": []
+          }
+        ],
+        "x-lfc-permissions": [
+          "reg.registration.manage"
+        ],
+        "parameters": [
+          {
+            "name": "org_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "lfc-uuid"
+            }
+          },
+          {
+            "name": "event_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "lfc-uuid"
+            }
+          },
+          {
+            "name": "resource_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "lfc-uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Empty"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Scoped provider result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PrivacyQueue"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request"
+          },
+          "403": {
+            "description": "Denied"
+          },
+          "404": {
+            "description": "Unavailable"
+          },
+          "503": {
+            "description": "Unavailable"
+          }
+        }
+      }
+    },
+    "/staff/v1/orgs/{org_id}/events/{event_id}/privacy-review/{resource_id}": {
+      "post": {
+        "operationId": "privacyReview",
+        "security": [
+          {
+            "staffBearer": []
+          }
+        ],
+        "x-lfc-permissions": [
+          "reg.registration.manage"
+        ],
+        "parameters": [
+          {
+            "name": "org_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "lfc-uuid"
+            }
+          },
+          {
+            "name": "event_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "lfc-uuid"
+            }
+          },
+          {
+            "name": "resource_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "lfc-uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PrivacyDecision"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Scoped provider result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
                 }
               }
             }
