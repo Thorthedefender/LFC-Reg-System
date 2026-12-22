@@ -211,6 +211,52 @@ def run(candidate,staff_package):
                         self.assertEqual(call("profile-current",fresh,{"session":renewed})["profile"],original)
                     finally:server.shutdown();thread.join(3)
 
+            def test_native_attendee_audience_and_session_isolation(self):
+                from reg_system.webapi.provider import ANDROID_CLIENT,ANDROID_AUDIENCE
+                native_trust=TrustPolicy(self.attendee_trust.issuer,ANDROID_AUDIENCE,"attendee")
+                native_issuer=SyntheticAuthority(Config(profile="test"),native_trust,clock=self.clock)
+                native_proof=native_issuer.issue(self.subjects[0],"reg.attendee.read-self reg.order.read-self").access
+                web_session,web_proof=self.sessions[0]
+                parent=self
+                class NativeIntrospector:
+                    def inspect(self,token):
+                        if token==web_proof:return parent.introspector.inspect(token)
+                        claims=native_issuer.inspect(token);claims["lfc_account_verified"]=True
+                        return claims
+                class MultiAudience(NativeIntrospector):
+                    def inspect(self,token):
+                        claims=super().inspect(token);claims["aud"]=[ANDROID_AUDIENCE,parent.attendee_trust.audience]
+                        return claims
+                introspector=NativeIntrospector()
+                with self.assertRaises(DomainError):
+                    RegistrationProvider(self.reg_root,self.attendee_trust,introspector,self.client,profile="test",client=ANDROID_CLIENT)
+                with self.assertRaises(DomainError):
+                    RegistrationProvider(self.reg_root,native_trust,introspector,self.client,profile="test")
+                provider=RegistrationProvider(self.reg_root,native_trust,introspector,self.client,profile="test",clock=self.clock,client=ANDROID_CLIENT)
+                multi=RegistrationProvider(self.reg_root,native_trust,MultiAudience(),self.client,profile="test",clock=self.clock,client=ANDROID_CLIENT)
+                self.assertEqual(multi.invoke(native_proof,self.org,self.scope.event_id,"session-open",{})[0],403)
+                manifest=json.loads((ROOT/"src/reg_system/webapi/android-registration-v1.json").read_text())
+                self.assertEqual(manifest["post"],{k:list(v) for k,v in FIELDS.items()})
+                with RegistrationServer(provider,TlsServerPolicy(self.cert,self.key),profile="test") as server:
+                    thread=Thread(target=server.serve_forever,daemon=True);thread.start()
+                    try:
+                        client=ApiClient(HttpTransport(f"https://127.0.0.1:{server.server_port}",tls_policy=TlsClientPolicy(ca_file=self.cert)),retry=RetryPolicy(attempts=1))
+                        path=f"/android-attendee/v1/orgs/{self.org}/events/{self.scope.event_id}/registration/"
+                        def call(action,token,body,root=path):
+                            return client.request("POST",root+action,payload=body,authorization="Bearer "+token,timeout=3).value
+                        with self.assertRaises(CommunicationError):call("session-open",web_proof,{})
+                        with self.assertRaises(CommunicationError):call("session-open",native_proof,{},path.replace("/android-attendee/","/attendee/"))
+                        session=call("session-open",native_proof,{})["session"]
+                        profile=call("profile-current",native_proof,{"session":session})["profile"]
+                        previous=self.auth.read_profile(web_session.secret,web_proof,"website-attendee",self.scope,profile["attendee_id"])
+                        self.assertIsNotNone(previous)
+                        with self.assertRaises(CommunicationError):call("profile-current",native_proof,{"session":web_session.secret})
+                        with self.assertRaises(DomainError):self.auth.session_principal(session,web_proof,"website-attendee")
+                        self.assertEqual(call("session-close",native_proof,{"session":session}),{"state":"closed"})
+                        with self.assertRaises(CommunicationError):call("profile-current",native_proof,{"session":session})
+                        self.assertIsNotNone(self.auth.session_principal(web_session.secret,web_proof,"website-attendee"))
+                    finally:server.shutdown();thread.join(3)
+
             def test_public_outage_and_synthetic_rail_disabled(self):
                 provider=RegistrationProvider(self.reg_root,self.attendee_trust,self.introspector,self.client,profile="test",clock=self.clock)
                 self.assertEqual(provider.public(self.org,self.other.event_id)[0],503)

@@ -7,6 +7,7 @@ from lfc_foundation.values import format_timestamp,parse_timestamp
 from lfc_foundation.permissions import ProviderPolicy,RequestScope,Resource
 from ..domain import EventScope,DomainError,RegRepository,verify_schema
 from ..identity import AttendeeAuthority
+from ..identity.session import ANDROID_CLIENT,ANDROID_AUDIENCE
 from ..catalog import CatalogSales
 from ..orders import Orders
 from ..payments import Checkout,Settlement,SyntheticRail
@@ -15,6 +16,8 @@ from ..badges.credential import BadgeCredential
 from ..portal.domain import Portal
 
 CLIENT="website-attendee"
+
+
 FIELDS={
     "onboard": (), "session-open": (), "session-close": ("session",),
     "profile-current": ("session",),
@@ -34,13 +37,16 @@ FIELDS={
 
 class RegistrationProvider:
     def __init__(self,root:Path,trust,introspector,staff_client,*,profile,clock=time,
-                 rail=None,settlement_key=None,badge_credential=None):
+                 rail=None,settlement_key=None,badge_credential=None,client=CLIENT):
         if profile!="test" or not isinstance(root,Path) or not root.is_absolute() or trust.realm!="attendee":
             raise DomainError("TEST_REGISTRATION_REQUIRED")
         if rail is not None and (type(rail) is not SyntheticRail or type(settlement_key) is not bytes):
             raise DomainError("SYNTHETIC_PAYMENT_REQUIRED")
         if badge_credential is not None and type(badge_credential) is not BadgeCredential:
             raise DomainError("TEST_BADGE_REQUIRED")
+        if client not in (CLIENT,ANDROID_CLIENT) or (client==ANDROID_CLIENT)!=(trust.audience==ANDROID_AUDIENCE):
+            raise DomainError("REGISTRATION_CLIENT_AUDIENCE_DENIED")
+        self.client=client
         self.root,self.trust,self.introspector,self.staff,self.clock=root,trust,introspector,staff_client,clock
         self.rail,self.settlement_key,self.badge=rail,settlement_key,badge_credential
         self.public_policy=ProviderPolicy("LFC-Reg-System",trust.audience,{"attendee":trust.issuer})
@@ -78,7 +84,7 @@ class RegistrationProvider:
                     actor=authority.onboard(token)
                     return (200,{"state":"verified"}) if actor else (409,{"code":"UNAVAILABLE"})
                 if command=="session-open":
-                    session=authority.open_session(token,CLIENT)
+                    session=authority.open_session(token,self.client)
                     return (200,{"session":session.secret,"expires_at_epoch":session.expires}) if session else (409,{"code":"SESSION_LIMIT"})
                 if command=="recovery-begin":
                     state=authority.begin_recovery(token)
@@ -87,11 +93,11 @@ class RegistrationProvider:
                     result=authority.complete_recovery(body["challenge"],token)
                     return (200,{"state":result}) if result=="recovered" else (403,{"code":"DENIED"})
                 session=body["session"]
-                p=authority.session_principal(session,token,CLIENT)
+                p=authority.session_principal(session,token,self.client)
                 if command=="session-close":
-                    authority.close_session(session,token,CLIENT)
+                    authority.close_session(session,token,self.client)
                     return 200,{"state":"closed"}
-                args=(session,token,CLIENT,scope)
+                args=(session,token,self.client,scope)
                 repo=RegRepository(store)
                 if command=="profile-current":
                     if "reg.attendee.read-self" not in p.scopes:return 403,{"code":"DENIED"}

@@ -3,7 +3,9 @@ from dataclasses import dataclass,field
 from hashlib import sha256
 from ..domain import DomainError
 
-CLIENTS={"website-attendee","reference-test"}
+ANDROID_CLIENT="android-attendee"
+ANDROID_AUDIENCE="lfc-reg-android-api"
+CLIENTS={"website-attendee",ANDROID_CLIENT,"reference-test"}
 
 
 def digest(secret):

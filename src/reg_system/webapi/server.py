@@ -3,10 +3,10 @@ from http.server import HTTPServer,BaseHTTPRequestHandler
 import json,re
 from lfc_foundation.security import TlsServerPolicy
 from lfc_foundation.values import decode_canonical
-from .provider import RegistrationProvider
+from .provider import RegistrationProvider,ANDROID_CLIENT
 
 PUBLIC=re.compile(r"/public/v1/orgs/([a-f0-9-]{36})/events/([a-f0-9-]{36})/catalog")
-PRIVATE=re.compile(r"/attendee/v1/orgs/([a-f0-9-]{36})/events/([a-f0-9-]{36})/registration/([a-z-]{1,40})")
+PRIVATE=re.compile(r"/(attendee|android-attendee)/v1/orgs/([a-f0-9-]{36})/events/([a-f0-9-]{36})/registration/([a-z-]{1,40})")
 
 
 class RegistrationServer(HTTPServer):
@@ -45,6 +45,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         match=PRIVATE.fullmatch(self.path);header=self.headers.get("Authorization","")
         if not match:return self.respond(404,{"code":"NOT_FOUND"})
+        expected="android-attendee" if self.server.provider.client==ANDROID_CLIENT else "attendee"
+        if match.group(1)!=expected:return self.respond(404,{"code":"NOT_FOUND"})
         if len(self.headers.get_all("Authorization",[]))!=1 or not header.startswith("Bearer ") or self.headers.get("Cookie") is not None:
             return self.respond(403,{"code":"DENIED"})
         if self.headers.get("Transfer-Encoding") is not None or self.headers.get("Content-Type")!="application/json" or len(self.headers.get_all("Content-Length",[]))!=1:
@@ -56,7 +58,7 @@ class Handler(BaseHTTPRequestHandler):
             if len(raw)!=n:raise ValueError
             body=decode_canonical(raw)
         except (OSError,ValueError):return self.respond(400,{"code":"INVALID_REQUEST"})
-        try:status,value=self.server.provider.invoke(header[7:],*match.groups(),body)
+        try:status,value=self.server.provider.invoke(header[7:],*match.groups()[1:],body)
         except Exception:status,value=503,{"code":"UNAVAILABLE"}
         self.respond(status,value)
 
