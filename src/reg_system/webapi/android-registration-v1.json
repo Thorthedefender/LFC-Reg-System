@@ -1,5 +1,5 @@
 {
-  "version": "1.1.0",
+  "version": "1.2.0",
   "provider": "LFC-Reg-System",
   "profile": "test",
   "public": "/public/v1/orgs/{org_id}/events/{event_id}/catalog",
@@ -80,10 +80,20 @@
     "order-lines": [
       "session",
       "order_id"
+    ],
+    "receipt": [
+      "session",
+      "order_id"
     ]
   },
   "payment_mode": "synthetic-only; no card data, no live funds",
   "failure": "No stale availability or mutation on unverified dependency; protected operation fails closed",
   "audience": "lfc-reg-android-api",
-  "client": "android-attendee"
+  "client": "android-attendee",
+  "receipt": {
+    "source": "Reg owner-scoped portal order view",
+    "read_only": true,
+    "receipt_available": "authoritative; false for pending or unavailable settlement",
+    "privacy": "no actor, payment credential, secret or card fields"
+  }
 }
