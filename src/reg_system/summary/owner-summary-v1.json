@@ -1,0 +1,232 @@
+{
+  "openapi": "3.1.1",
+  "info": {
+    "title": "Registration minimized owner summary",
+    "version": "1.0.0"
+  },
+  "x-lfc-provider": "LFC-Reg-System",
+  "x-lfc-capabilities": [
+    "reg.owner-summary.read"
+  ],
+  "components": {
+    "schemas": {
+      "OwnerSummary": {
+        "type": "object",
+        "properties": {
+          "provider": {
+            "type": "string",
+            "enum": [
+              "LFC-Reg-System"
+            ]
+          },
+          "provider_version": {
+            "type": "string",
+            "enum": [
+              "0.1.0-dev.20"
+            ]
+          },
+          "contract_version": {
+            "type": "string",
+            "enum": [
+              "1.0.0"
+            ]
+          },
+          "org_id": {
+            "type": "string",
+            "format": "lfc-uuid"
+          },
+          "event_id": {
+            "type": "string",
+            "format": "lfc-uuid"
+          },
+          "as_of": {
+            "type": "string",
+            "format": "lfc-utc-millis"
+          },
+          "reference_state": {
+            "type": "string",
+            "enum": [
+              "published",
+              "closed",
+              "cancelled"
+            ]
+          },
+          "reference_revision": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10000000
+          },
+          "synthetic_only": {
+            "type": "boolean"
+          },
+          "attendee_count": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10000000
+          },
+          "confirmed_orders": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10000000
+          },
+          "pending_orders": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10000000
+          },
+          "badge_count": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10000000
+          },
+          "checked_in": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10000000
+          },
+          "finance": {
+            "type": "object",
+            "properties": {
+              "captured_minor": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "refunded_minor": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "net_minor": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "payment_count": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 10000000
+              },
+              "pending_count": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 10000000
+              },
+              "pending_refund_count": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 10000000
+              },
+              "mismatch_count": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 10000000
+              },
+              "reconciled": {
+                "type": "boolean"
+              },
+              "currency": {
+                "type": "string",
+                "enum": [
+                  "USD"
+                ]
+              }
+            },
+            "required": [
+              "captured_minor",
+              "refunded_minor",
+              "net_minor",
+              "payment_count",
+              "pending_count",
+              "pending_refund_count",
+              "mismatch_count",
+              "reconciled",
+              "currency"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "provider",
+          "provider_version",
+          "contract_version",
+          "org_id",
+          "event_id",
+          "as_of",
+          "reference_state",
+          "reference_revision",
+          "synthetic_only",
+          "attendee_count",
+          "confirmed_orders",
+          "pending_orders",
+          "badge_count",
+          "checked_in",
+          "finance"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "securitySchemes": {
+      "serviceBearer": {
+        "type": "http",
+        "scheme": "bearer"
+      }
+    }
+  },
+  "paths": {
+    "/internal/owner-summary/v1/orgs/{org_id}/events/{event_id}": {
+      "get": {
+        "operationId": "getOwnerSummary",
+        "security": [
+          {
+            "serviceBearer": []
+          }
+        ],
+        "x-lfc-permissions": [
+          "reg.owner-summary.read"
+        ],
+        "parameters": [
+          {
+            "name": "org_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "lfc-uuid"
+            }
+          },
+          {
+            "name": "event_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "lfc-uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Authoritative scoped aggregate",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OwnerSummary"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Denied"
+          },
+          "404": {
+            "description": "Unknown or unpublished"
+          },
+          "503": {
+            "description": "Unavailable"
+          }
+        }
+      }
+    }
+  }
+}

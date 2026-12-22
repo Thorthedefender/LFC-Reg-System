@@ -9,14 +9,12 @@ ACTION="reg.finance.read"
 MAX_RECORDS=10000
 
 
-class LedgerReport:
-    def __init__(self,desk,rail,public_key):
+class LedgerMetrics:
+    """Owning internal reconciliation; caller must enforce scoped provider authority."""
+    def __init__(self,store,rail,public_key):
         if type(rail) is not SyntheticRail or type(public_key) is not bytes or len(public_key)!=32:
             raise DomainError("TEST_REPORT_REQUIRED")
-        self.desk,self.store,self.rail,self.key=desk,desk.store,rail,public_key
-
-    def now(self):
-        return format_timestamp(datetime.fromtimestamp(self.desk.now(),tz=timezone.utc))
+        self.store,self.rail,self.key=store,rail,public_key
 
     def rail_snapshot(self,scope):
         result={}
@@ -55,6 +53,28 @@ class LedgerReport:
         remote={event_id:v for event_id,v in observed.items() if v[0]["payment_id"]==payment or v[0]["order_id"]==order}
         return (local==remote and (captured,refunded,sequence,state)==(cap,refund,len(events),expected_kind))
 
+    def metrics(self,scope,db,observed):
+        rows=db.execute("SELECT id,order_id,total_minor,captured_minor,refunded_minor,sequence,state FROM payment_intents "
+                        "WHERE org_id=? AND event_id=? ORDER BY id LIMIT ?",(scope.org_id,scope.event_id,MAX_RECORDS+1)).fetchall()
+        if len(rows)>MAX_RECORDS:raise DomainError("REPORT_LIMIT")
+        known={row[0] for row in rows}
+        mismatch=sum(not self.check_payment(db,scope,row,observed) for row in rows)
+        mismatch+=sum(v[0]["payment_id"] not in known for v in observed.values())
+        pending=sum(row[6]=="pending" for row in rows)
+        pending_refunds=db.execute("SELECT count(*) FROM refund_requests WHERE org_id=? AND event_id=? AND state IN ('requested','approved','submitted')",(scope.org_id,scope.event_id)).fetchone()[0]
+        captured=sum(row[3] for row in rows);refunded=sum(row[4] for row in rows)
+        return {"captured_minor":captured,"refunded_minor":refunded,"net_minor":captured-refunded,"payment_count":len(rows),
+                "pending_count":pending,"pending_refund_count":pending_refunds,"mismatch_count":mismatch,"reconciled":mismatch==0 and pending==0 and pending_refunds==0,"currency":"USD"}
+
+
+class LedgerReport(LedgerMetrics):
+    def __init__(self,desk,rail,public_key):
+        super().__init__(desk.store,rail,public_key)
+        self.desk=desk
+
+    def now(self):
+        return format_timestamp(datetime.fromtimestamp(self.desk.now(),tz=timezone.utc))
+
     def order(self,token,scope,order):
         p=self.desk.require(token,scope,ACTION,order,"financial-report")
         observed=self.rail_snapshot(scope)
@@ -80,15 +100,6 @@ class LedgerReport:
         p=self.desk.require(token,scope,ACTION,scope.event_id,"financial-report")
         observed=self.rail_snapshot(scope)
         with self.store.transaction() as db:
-            rows=db.execute("SELECT id,order_id,total_minor,captured_minor,refunded_minor,sequence,state FROM payment_intents "
-                            "WHERE org_id=? AND event_id=? ORDER BY id LIMIT ?",(scope.org_id,scope.event_id,MAX_RECORDS+1)).fetchall()
-            if len(rows)>MAX_RECORDS:raise DomainError("REPORT_LIMIT")
-            known={row[0] for row in rows}
-            mismatch=sum(not self.check_payment(db,scope,row,observed) for row in rows)
-            mismatch+=sum(v[0]["payment_id"] not in known for v in observed.values())
-            pending=sum(row[6]=="pending" for row in rows)
-            pending_refunds=db.execute("SELECT count(*) FROM refund_requests WHERE org_id=? AND event_id=? AND state IN ('requested','approved','submitted')",(scope.org_id,scope.event_id)).fetchone()[0]
-            captured=sum(row[3] for row in rows);refunded=sum(row[4] for row in rows)
+            result=self.metrics(scope,db,observed)
             self.desk.audit(db,p,scope,ACTION,scope.event_id,outcome="allowed")
-            return {"captured_minor":captured,"refunded_minor":refunded,"net_minor":captured-refunded,"payment_count":len(rows),
-                    "pending_count":pending,"pending_refund_count":pending_refunds,"mismatch_count":mismatch,"reconciled":mismatch==0 and pending==0 and pending_refunds==0,"currency":"USD","as_of":self.now()}
+            return {**result,"as_of":self.now()}

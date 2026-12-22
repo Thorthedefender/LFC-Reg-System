@@ -16,7 +16,7 @@ def check(command, candidate, env, cwd):
     doctor = subprocess.run(args + ["doctor"], env=env, cwd=cwd, check=True, capture_output=True, text=True)
     info = json.loads(doctor.stdout)
     assert info["ready"] is True and info["service"] == "LFC-Reg-System"
-    assert info["foundation_version"] == "0.1.0-dev.18" and info["network_scope"] == "loopback-only"
+    assert info["foundation_version"] == "0.1.0-dev.21" and info["network_scope"] == "loopback-only"
     with subprocess.Popen(args + ["serve"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env, cwd=cwd) as proc:
         try:
             if not select.select([proc.stdout], [], [], 5)[0]:
