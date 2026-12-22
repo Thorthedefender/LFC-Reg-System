@@ -1,0 +1,37 @@
+{
+  "provider": "LFC-Reg-System",
+  "version": "1.0.0",
+  "profile": "test",
+  "path": "/android-staff/v1/orgs/{org_id}/events/{event_id}/offline/{device_id}/{command}",
+  "method": "POST",
+  "authentication": "fresh exclusive Android Reg staff MFA proof; exact registered owner/device/event/client lane",
+  "commands": {
+    "enroll": [],
+    "lease": [
+      "ttl"
+    ],
+    "sync": [
+      "lease",
+      "operation"
+    ],
+    "revoke": []
+  },
+  "bundle": {
+    "fields": [
+      "raw_chunks",
+      "signature"
+    ],
+    "chunk_bytes": 4000,
+    "max_signed_bytes": 100000,
+    "encoding": "lowercase hex"
+  },
+  "sync_result_fields": [
+    "operation_id",
+    "status",
+    "code",
+    "revision"
+  ],
+  "state": "Only authoritative Reg can confirm; device pending until exact acknowledgement.",
+  "audience": "lfc-reg-android-staff-api",
+  "client": "android-staff"
+}

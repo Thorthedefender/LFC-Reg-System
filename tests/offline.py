@@ -89,7 +89,7 @@ def run(candidate,staff_package):
                 self.addCleanup(close)
                 self.client=StaffEventClient(f"https://127.0.0.1:{server.server_port}",lambda:SecretValue(token.encode()),TlsClientPolicy(ca_file=cert),profile="test")
                 self.reg=LocalStore(StoreConfig(self.reg_root,"LFC-Reg-System","test"));self.addCleanup(self.reg.close)
-                self.assertEqual(migrate(self.reg)["applied"],[1,2,3,4,5,6,7,8,9,10,11]);self.repo=RegRepository(self.reg)
+                self.assertEqual(migrate(self.reg)["applied"],[1,2,3,4,5,6,7,8,9,10,11,12]);self.repo=RegRepository(self.reg)
                 self.repo.refresh_event(self.scope,self.client,"2027-01-01T00:00:00.000Z")
                 self.epoch=1800000000
                 self.clock=lambda:self.epoch
@@ -193,6 +193,48 @@ def run(candidate,staff_package):
                 self.assertEqual(reopened.queue.sync(adapter,now=self.epoch)["pending"],0)
                 self.assertEqual(reopened.queue.snapshot()[0].status,"confirmed")
                 self.assertEqual(self.reg.connection.execute("SELECT count(*) FROM offline_sync_results").fetchone()[0],1)
+
+            def test_android_device_lane_and_proof_isolation(self):
+                from reg_system.identity.native_staff import ANDROID_STAFF_AUDIENCE
+                badges,issued,legacy_token,order,hold=self.setup_badge()
+                p=badges.staff.proof(legacy_token)
+                key=Ed25519PrivateKey.generate()
+                native_trust=TrustPolicy(self.staff_trust.issuer,ANDROID_STAFF_AUDIENCE,"staff",staff_acr=self.staff_trust.staff_acr)
+                native=SyntheticAuthority(Config(profile="test"),native_trust,clock=self.clock)
+                token=native.issue(p.subject,"reg.badge.checkin").access
+                parent=self
+                class Introspect:
+                    def inspect(self,value):return (parent.staff_issuer if value==legacy_token else native).inspect(value)
+                proof=Introspect()
+                args=(BadgeDirectory(p.issuer,p.subject,p.actor_id),badges.staff.grants,self.client,badges.credential,SecretValue(key.private_bytes_raw()))
+                legacy=OfflineProvider(self.reg_root,self.staff_trust,proof,*args,profile="test",clock=self.clock)
+                android=OfflineProvider(self.reg_root,native_trust,proof,*args,profile="test",clock=self.clock)
+                device_old,device_new=new_id(),new_id()
+                self.assertEqual(legacy.invoke(legacy_token,self.org,self.scope.event_id,device_old,"enroll",{})[1],{"state":"enrolled"})
+                self.assertEqual(android.invoke(token,self.org,self.scope.event_id,device_old,"enroll",{})[1],{"state":"denied"})
+                self.assertEqual(android.invoke(token,self.org,self.scope.event_id,device_old,"lease",{"ttl":300})[0],403)
+                with OfflineServer(android,TlsServerPolicy(self.cert,self.key),profile="test") as server:
+                    thread=Thread(target=server.serve_forever,daemon=True);thread.start()
+                    try:
+                        client=ApiClient(HttpTransport(f"https://127.0.0.1:{server.server_port}",tls_policy=TlsClientPolicy(ca_file=self.cert)),retry=RetryPolicy(attempts=1))
+                        def call(command,body,cred=token,route="android-staff"):
+                            return client.request("POST",f"/{route}/v1/orgs/{self.org}/events/{self.scope.event_id}/offline/{device_new}/{command}",
+                                payload=body,authorization="Bearer "+cred,timeout=3).value
+                        with self.assertRaises(CommunicationError):call("enroll",{},legacy_token)
+                        with self.assertRaises(CommunicationError):call("enroll",{},token,"staff")
+                        self.assertEqual(call("enroll",{}),{"state":"enrolled"})
+                        self.assertEqual(legacy.invoke(legacy_token,self.org,self.scope.event_id,device_new,"enroll",{})[1],{"state":"denied"})
+                        self.assertEqual(legacy.invoke(legacy_token,self.org,self.scope.event_id,device_new,"lease",{"ttl":300})[0],403)
+                        info=call("lease",{"ttl":300});lease=lease_from_wire(info["lease"]);bundle=bundle_from_wire(info["bundle"])
+                        q=DeviceQueue(self.root/"android-fixture",lease,key.public_key().public_bytes_raw(),SecretValue(os.urandom(32)),SecretValue(os.urandom(32)),bundle=bundle,profile="test")
+                        op=q.scan(issued["credential"],now=self.epoch);body={"lease":lease.wire(),"operation":op.wire()}
+                        wrong=legacy.invoke(legacy_token,self.org,self.scope.event_id,device_new,"sync",body)
+                        self.assertEqual(wrong[1]["status"],"rejected")
+                        response=call("sync",body);self.assertEqual(response["status"],"confirmed")
+                        self.assertEqual(call("sync",body),response)
+                        self.assertEqual(legacy.invoke(legacy_token,self.org,self.scope.event_id,device_new,"sync",body)[1]["status"],"rejected")
+                        self.assertEqual(call("revoke",{}),{"state":"revoked"})
+                    finally:server.shutdown();thread.join(3)
 
             def test_actual_tls_offline_wire_and_full_dataset(self):
                 badges,issued,staff_token,order,hold=self.setup_badge()

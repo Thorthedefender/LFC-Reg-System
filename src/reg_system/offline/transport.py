@@ -8,18 +8,20 @@ from lfc_foundation.offline import QueueOperation,SyncUnavailable,OfflineError
 from lfc_foundation.security import TlsServerPolicy
 from lfc_foundation.values import decode_canonical,parse_id
 from ..domain import DomainError,EventScope,verify_schema
+from ..identity.native_staff import StaffRouteProof
 from ..badges import Badges,BadgeStaff
 from .provider import OfflineAdmission
 from .wire import lease_from_wire,bundle_wire
 
-ROUTE=re.compile(r"/staff/v1/orgs/([a-f0-9-]{36})/events/([a-f0-9-]{36})/offline/([a-f0-9-]{36})/(enroll|lease|sync|revoke)")
+ROUTE=re.compile(r"/(staff|android-staff)/v1/orgs/([a-f0-9-]{36})/events/([a-f0-9-]{36})/offline/([a-f0-9-]{36})/(enroll|lease|sync|revoke)")
 FIELDS={"enroll":set(),"lease":{"ttl"},"sync":{"lease","operation"},"revoke":set()}
 
 
 class OfflineProvider:
     def __init__(self,root:Path,trust,introspector,directory,grants,staff_client,credential,sign_key,*,profile,clock=time):
         if profile!="test" or not root.is_absolute() or trust.realm!="staff":raise DomainError("OFFLINE_TEST_REQUIRED")
-        self.root,self.trust,self.introspector,self.directory,self.grants=root,trust,introspector,directory,grants
+        proof=StaffRouteProof(trust,introspector);self.route=proof.route
+        self.root,self.trust,self.introspector,self.directory,self.grants=root,trust,proof,directory,grants
         self.staff_client,self.credential,self.sign_key,self.clock=staff_client,credential,sign_key,clock
 
     def invoke(self,token,org,event,device,command,body):
@@ -31,7 +33,7 @@ class OfflineProvider:
                 if not verify_schema(store):return 503,{"code":"UNAVAILABLE"}
                 staff=BadgeStaff(self.trust,self.introspector,self.directory,self.grants,clock=self.clock,profile="test")
                 badges=Badges(store,None,staff,self.staff_client,self.credential,clock=self.clock)
-                owner=OfflineAdmission(store,staff,self.staff_client,badges,self.sign_key,clock=self.clock)
+                owner=OfflineAdmission(store,staff,self.staff_client,badges,self.sign_key,clock=self.clock,client=self.route)
                 if command=="enroll":return 200,{"state":owner.enroll(token,scope,device)}
                 if command=="revoke":return 200,{"state":owner.revoke(token,scope,device)}
                 if command=="lease":
@@ -72,7 +74,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         match=ROUTE.fullmatch(self.path);auth=self.headers.get("Authorization","")
-        if not match:return self.respond(404,{"code":"NOT_FOUND"})
+        if not match or match.group(1)!=self.server.provider.route:return self.respond(404,{"code":"NOT_FOUND"})
         if len(self.headers.get_all("Authorization",[]))!=1 or not auth.startswith("Bearer ") or self.headers.get("Cookie") is not None:
             return self.respond(403,{"code":"DENIED"})
         if self.headers.get("Transfer-Encoding") is not None or self.headers.get("Content-Type")!="application/json" or len(self.headers.get_all("Content-Length",[]))!=1:
@@ -84,7 +86,7 @@ class Handler(BaseHTTPRequestHandler):
             if len(raw)!=n:raise ValueError
             body=decode_canonical(raw)
         except (ValueError,OSError):return self.respond(400,{"code":"INVALID_REQUEST"})
-        try:status,value=self.server.provider.invoke(auth[7:],*match.groups(),body)
+        try:status,value=self.server.provider.invoke(auth[7:],*match.groups()[1:],body)
         except Exception:status,value=503,{"code":"UNAVAILABLE"}
         self.respond(status,value)
 

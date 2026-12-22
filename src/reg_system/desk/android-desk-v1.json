@@ -1,0 +1,15 @@
+{
+  "provider": "LFC-Reg-System",
+  "version": "1.0.0",
+  "profile": "test",
+  "path": "/android-staff/v1/orgs/{org_id}/events/{event_id}/{action}/{resource}",
+  "audience": "lfc-reg-android-staff-api",
+  "client": "android-staff",
+  "allowed_actions": [
+    "lookup",
+    "checkin",
+    "reissue"
+  ],
+  "payload_contract": "desk-v1.json v1.2.0",
+  "authentication": "fresh exclusive Android Reg staff MFA proof; provider-enforced scope"
+}
