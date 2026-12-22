@@ -1,0 +1,185 @@
+"""Actual TLS registration surface against independently pinned Staff provider."""
+from pathlib import Path
+import json
+from hashlib import sha256
+from zipfile import ZipFile
+import os
+import subprocess
+import sys
+import tempfile
+from threading import Thread,Barrier
+from concurrent.futures import ThreadPoolExecutor
+import unittest
+
+ROOT=Path(__file__).resolve().parents[1]
+sys.path.insert(0,str(ROOT/"src"))
+from reg_system.bootstrap import verified_foundation
+
+
+def run(candidate,staff_package):
+    pin=json.loads((ROOT/"src/reg_system/integration/staff-provider-pin.json").read_text())
+    raw=staff_package.read_bytes()
+    if sha256(raw).hexdigest()!=pin["artifact_sha256"]:
+        raise RuntimeError("Staff artifact pin mismatch.")
+    with ZipFile(staff_package) as archive:
+        contract=archive.read("staff_system/integration/event-reference-v1.json")
+        if sha256(contract).hexdigest()!=pin["contract_sha256"] or contract!=(ROOT/"src/reg_system/integration/event-reference-v1.json").read_bytes():
+            raise RuntimeError("Staff contract pin mismatch.")
+    with tempfile.TemporaryDirectory(prefix="lfc-reg-crossrepo-") as artifact_root, verified_foundation(candidate):
+        staff=Path(artifact_root)/"staff.pyz";staff.write_bytes(raw);sys.path.insert(0,str(staff))
+        from lfc_foundation.config import Config
+        from lfc_foundation.data import LocalStore,StoreConfig,MigrationRunner,DataError
+        from lfc_foundation.identity import SyntheticAuthority,TrustPolicy
+        from lfc_foundation.permissions import Grant
+        from reg_system.catalog import CatalogAdmin,CatalogStaffDirectory,CatalogSales
+        from reg_system.orders import Orders
+        from reg_system.webapi import RegistrationProvider,RegistrationServer
+        from reg_system.webapi.provider import FIELDS
+        from reg_system.badges.credential import BadgeCredential
+        from reg_system.payments import SyntheticRail,Settlement,Checkout
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+        from lfc_foundation.communication import ApiClient,HttpTransport,RetryPolicy,CommunicationError
+        from reg_system.identity import AttendeeAuthority
+        from lfc_foundation.security import TlsClientPolicy,TlsServerPolicy,SecretValue
+        from lfc_foundation.recovery import BackupContext,encrypt_snapshot,restore_snapshot,schema_digest
+        from lfc_foundation.values import new_id
+        from staff_system.domain import StaffRepository,EventScope as StaffScope,migrate as staff_migrate
+        from staff_system.integration import EventReferenceProvider,ServiceDirectory,ReferenceServer
+        from reg_system.domain import RegRepository,EventScope,DomainError,migrate,verify_schema
+        from reg_system.domain.migrations import MIGRATIONS
+        from reg_system.integration import StaffEventClient
+        from reg_system import VERSION
+
+        class WebApiTests(unittest.TestCase):
+            def setUp(self):
+                self.temp=tempfile.TemporaryDirectory();self.addCleanup(self.temp.cleanup)
+                self.root=Path(self.temp.name)
+                self.staff_root=self.root/"staff";self.reg_root=self.root/"reg"
+                self.org,con,venue,e1,e2,subject,actor=(new_id() for _ in range(7))
+                self.scope,self.other=EventScope(self.org,e1),EventScope(self.org,e2)
+                with LocalStore(StoreConfig(self.staff_root,"LFC-Staff-System","test")) as store:
+                    staff_migrate(store);repo=StaffRepository(store)
+                    repo.create_organization(self.org,"Synthetic Org");repo.create_convention(self.org,con,"Synthetic convention")
+                    repo.create_venue(self.org,venue,"Synthetic venue")
+                    for event in (e1,e2):
+                        repo.create_edition(StaffScope(self.org,event),con,venue,"Synthetic event",
+                            "2027-01-01T00:00:00.000Z","2027-12-01T00:00:00.000Z")
+                        repo.transition(StaffScope(self.org,event),0,"published")
+                now=1000
+                trust=TrustPolicy("https://service.synthetic.invalid","lfc-staff-api","service")
+                issuer=SyntheticAuthority(Config(profile="test"),trust,clock=lambda:now)
+                token=issuer.issue(subject,"staff.event.reference").access
+                provider=EventReferenceProvider(self.staff_root,trust,issuer,ServiceDirectory(trust.issuer,subject,actor),
+                    (Grant(actor,"service",self.org,e1,"staff.event.reference","allow",now+300),),profile="test",clock=lambda:now)
+                cert,key=self.root/"cert.pem",self.root/"key.pem"
+                subprocess.run(["openssl","req","-x509","-newkey","rsa:2048","-sha256","-nodes","-keyout",str(key),"-out",str(cert),"-days","1",
+                    "-subj","/CN=synthetic-reg-reference","-addext","subjectAltName=IP:127.0.0.1","-addext","basicConstraints=critical,CA:TRUE"],
+                    check=True,capture_output=True,timeout=20)
+                self.cert,self.key=cert,key
+                server=ReferenceServer(provider,TlsServerPolicy(cert,key),profile="test")
+                thread=Thread(target=server.serve_forever,daemon=True);thread.start()
+                def close():
+                    server.shutdown();thread.join(3);server.server_close()
+                self.addCleanup(close)
+                self.client=StaffEventClient(f"https://127.0.0.1:{server.server_port}",lambda:SecretValue(token.encode()),TlsClientPolicy(ca_file=cert),profile="test")
+                self.reg=LocalStore(StoreConfig(self.reg_root,"LFC-Reg-System","test"));self.addCleanup(self.reg.close)
+                self.assertEqual(migrate(self.reg)["applied"],[1,2,3,4,5,6,7,8,9,10]);self.repo=RegRepository(self.reg)
+                self.repo.refresh_event(self.scope,self.client,"2027-01-01T00:00:00.000Z")
+                self.epoch=1800000000
+                self.clock=lambda:self.epoch
+                self.staff_trust=TrustPolicy("https://staff.synthetic.invalid","lfc-reg-api","staff",staff_acr="urn:lfc:test:mfa")
+                self.staff_issuer=SyntheticAuthority(Config(profile="test"),self.staff_trust,clock=self.clock)
+                admin_subject,admin_actor=new_id(),new_id()
+                self.admin_token=self.staff_issuer.issue(admin_subject,"reg.catalog.manage").access
+                grant=Grant(admin_actor,"staff",self.org,self.scope.event_id,"reg.catalog.manage","allow",1800001000)
+                self.admin=CatalogAdmin(self.reg,self.staff_trust,self.staff_issuer,CatalogStaffDirectory(self.staff_trust.issuer,admin_subject,admin_actor),(grant,),clock=self.clock)
+                self.attendee_trust=TrustPolicy("https://attendee.synthetic.invalid","lfc-reg-api","attendee")
+                self.attendee_issuer=SyntheticAuthority(Config(profile="test"),self.attendee_trust,clock=self.clock)
+                parent=self
+                class Introspector:
+                    def inspect(self,token):
+                        claims=parent.attendee_issuer.inspect(token);claims["lfc_account_verified"]=True;return claims
+                self.introspector=Introspector()
+                self.auth=AttendeeAuthority(self.reg,self.attendee_trust,self.introspector,clock=self.clock)
+                self.sales=CatalogSales(self.reg,self.auth,self.client,clock=self.clock)
+                self.sessions=[];self.subjects=[]
+                for _ in range(2):
+                    subject=new_id(); self.subjects.append(subject)
+                    access=self.attendee_issuer.issue(subject,"reg.attendee.read-self reg.order.read-self").access
+                    actor=self.auth.onboard(access)
+                    session=self.auth.open_session(access,"website-attendee")
+                    self.repo.create_profile(self.scope,new_id(),actor,"Synthetic attendee","2027-12-01T00:00:00.000Z","2027-01-01T00:00:00.000Z")
+                    self.sessions.append((session,access))
+                self.pool,self.tier=new_id(),new_id()
+                self.assertEqual(self.admin.pool(self.admin_token,self.scope,self.pool,"Synthetic pool",3),"created")
+                self.assertEqual(self.admin.tier(self.admin_token,self.scope,self.tier,self.pool,"Synthetic tier",1001,
+                    "2027-01-01T00:00:00.000Z","2027-12-01T00:00:00.000Z","verified-attendee"),"created")
+
+                self.orders=Orders(self.reg,self.auth,self.client,clock=self.clock)
+
+
+            def test_public_availability_session_checkout_and_badge(self):
+                self.admin.fee_policy(self.admin_token,self.scope,1,0,0)
+                signing=Ed25519PrivateKey.generate()
+                rail=SyntheticRail(self.root/"rail",SecretValue(signing.private_bytes_raw()),profile="test")
+                badge_key=Ed25519PrivateKey.generate()
+                credential=BadgeCredential(SecretValue(badge_key.private_bytes_raw()),badge_key.public_key().public_bytes_raw(),profile="test")
+                provider=RegistrationProvider(self.reg_root,self.attendee_trust,self.introspector,self.client,
+                    profile="test",clock=self.clock,rail=rail,settlement_key=signing.public_key().public_bytes_raw(),badge_credential=credential)
+                manifest=json.loads((ROOT/"src/reg_system/webapi/registration-v1.json").read_text())
+                self.assertEqual(manifest["post"],{k:list(v) for k,v in FIELDS.items()})
+                with RegistrationServer(provider,TlsServerPolicy(self.cert,self.key),profile="test") as server:
+                    thread=Thread(target=server.serve_forever,daemon=True);thread.start()
+                    try:
+                        client=ApiClient(HttpTransport(f"https://127.0.0.1:{server.server_port}",tls_policy=TlsClientPolicy(ca_file=self.cert)),retry=RetryPolicy(attempts=1))
+                        pub=f"/public/v1/orgs/{self.org}/events/{self.scope.event_id}/catalog"
+                        path=f"/attendee/v1/orgs/{self.org}/events/{self.scope.event_id}/registration/"
+                        initial=client.request("GET",pub,timeout=3).value
+                        self.assertEqual(initial["tiers"][0]["remaining"],3)
+                        self.assertEqual(set(initial["tiers"][0]),set(manifest["tier_fields"]))
+                        subject=new_id()
+                        token=self.attendee_issuer.issue(subject,"reg.attendee.read-self reg.order.read-self").access
+                        def call(command,data,access=token):
+                            return client.request("POST",path+command,payload=data,authorization="Bearer "+access,timeout=3).value
+                        self.assertEqual(call("onboard",{}),{"state":"verified"})
+                        self.assertEqual(call("onboard",{}),{"state":"verified"})
+                        session=call("session-open",{})["session"]
+                        def own(command,data=None,access=token,s=session):
+                            return call(command,{"session":s,**(data or {})},access)
+                        profile=new_id();fields={"attendee_id":profile,"display_name":"Synthetic web fixture"}
+                        self.assertEqual(own("profile-create",fields)["state"],"created")
+                        self.assertEqual(own("profile-create",fields)["state"],"created")
+                        hold,cart,order,payment=[new_id() for _ in range(4)]
+                        self.assertEqual(own("reserve",{"request_id":hold,"tier_id":self.tier,"quantity":1,"discount_code":None})["status"],"held")
+                        self.assertEqual(client.request("GET",pub,timeout=3).value["tiers"][0]["remaining"],2)
+                        self.assertEqual(own("cart-create",{"cart_id":cart})["state"],"created")
+                        self.assertEqual(own("cart-add",{"cart_id":cart,"hold_id":hold})["state"],"added")
+                        self.assertEqual(own("checkout",{"cart_id":cart,"order_id":order})["state"],"pending")
+                        self.assertEqual(own("test-payment",{"order_id":order,"payment_id":payment})["state"],"captured")
+                        history=own("history")
+                        self.assertEqual(history["orders"][0]["order_id"],order)
+                        self.assertEqual(history["orders"][0]["state"],"confirmed")
+                        self.assertNotIn("actor_id",history["orders"][0])
+                        badge=own("badge-issue",{"order_id":order,"hold_id":hold,"slot":1})
+                        self.assertEqual(credential.verify(badge["credential"])["badge_id"],badge["badge_id"])
+                        other_token=self.sessions[1][1]
+                        with self.assertRaises(CommunicationError):own("history",access=other_token)
+                        s2=self.sessions[1][0].secret
+                        self.assertEqual(own("history",access=other_token,s=s2)["orders"],[])
+                        with self.assertRaises(CommunicationError):own("badge-issue",{"order_id":order,"hold_id":hold,"slot":1},access=other_token,s=s2)
+                        with self.assertRaises(CommunicationError):own("test-payment",{"order_id":order,"payment_id":payment,"card":"synthetic prohibited"})
+                        self.assertEqual(own("session-close"),{"state":"closed"})
+                        with self.assertRaises(CommunicationError):own("history")
+                    finally:server.shutdown();thread.join(3)
+
+            def test_public_outage_and_synthetic_rail_disabled(self):
+                provider=RegistrationProvider(self.reg_root,self.attendee_trust,self.introspector,self.client,profile="test",clock=self.clock)
+                self.assertEqual(provider.public(self.org,self.other.event_id)[0],503)
+                session,token=self.sessions[0]
+                self.assertEqual(provider.invoke(token,self.org,self.scope.event_id,"test-payment",{"session":session.secret,"order_id":new_id(),"payment_id":new_id()}),(200,{"state":"payment-unavailable"}))
+
+        result=unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.loadTestsFromTestCase(WebApiTests))
+        return 0 if result.wasSuccessful() else 1
+
+
+if __name__=="__main__":raise SystemExit(run(Path(sys.argv[1]).absolute(),Path(sys.argv[2]).absolute()))

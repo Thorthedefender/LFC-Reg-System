@@ -97,7 +97,7 @@ def run(candidate,staff_package):
                 self.sessions=[];self.subjects=[]
                 for _ in range(2):
                     subject=new_id(); self.subjects.append(subject)
-                    access=self.attendee_issuer.issue(subject,"reg.attendee.read-self").access
+                    access=self.attendee_issuer.issue(subject,"reg.attendee.read-self reg.order.read-self").access
                     actor=self.auth.onboard(access)
                     session=self.auth.open_session(access,"website-attendee")
                     self.repo.create_profile(self.scope,new_id(),actor,"Synthetic attendee","2027-12-01T00:00:00.000Z","2027-01-01T00:00:00.000Z")
@@ -144,7 +144,7 @@ def run(candidate,staff_package):
                 self.epoch+=301
                 self.assertEqual(self.sales.public_catalog(self.scope)[0]["remaining"],1)
                 for i,subject in enumerate(self.subjects):
-                    access=self.attendee_issuer.issue(subject,"reg.attendee.read-self").access
+                    access=self.attendee_issuer.issue(subject,"reg.attendee.read-self reg.order.read-self").access
                     self.sessions[i]=(self.auth.open_session(access,"website-attendee"),access)
                 self.assertEqual(self.reserve(self.sales,0,request)["status"],"expired")
                 self.assertEqual(self.reserve(self.sales,1,new_id())["status"],"held")
