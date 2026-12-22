@@ -7,7 +7,7 @@ from lfc_foundation.identity import TrustPolicy,SubjectBinding,IdentityValidator
 from lfc_foundation.permissions import ProviderPolicy,Resource,RequestScope
 from lfc_foundation.values import new_id
 from ..domain import DomainError,RegRepository,verify_schema
-from .session import Session,CLIENTS,digest
+from .session import Session,CLIENTS,ANDROID_CLIENT,ANDROID_AUDIENCE,digest
 
 READ_SELF="reg.attendee.read-self"
 
@@ -58,6 +58,8 @@ class AttendeeAuthority:
             claims=self.introspector.inspect(validate_token(token))
             if type(claims) is not dict or claims.get("lfc_account_verified") is not True:
                 raise DomainError("ACCOUNT_VERIFICATION_REQUIRED")
+            if self.trust.audience==ANDROID_AUDIENCE and claims.get("aud") not in (ANDROID_AUDIENCE,[ANDROID_AUDIENCE]):
+                raise DomainError("ANDROID_AUDIENCE_DENIED")
             return claims
         except DomainError:
             raise
@@ -103,7 +105,7 @@ class AttendeeAuthority:
         db.execute("INSERT INTO attendee_identity_events VALUES(?,?,?,?)",(new_id(),actor,kind,self.now()))
 
     def open_session(self,token,client):
-        if client not in CLIENTS:
+        if client not in CLIENTS or (client==ANDROID_CLIENT)!=(self.trust.audience==ANDROID_AUDIENCE):
             raise DomainError("CLIENT_DENIED")
         principal=self.authenticate(token)
         now=self.now();expires=min(principal.expires_at,now+300)
@@ -118,7 +120,7 @@ class AttendeeAuthority:
         return Session(secret,client,expires)
 
     def session_principal(self,secret,token,client):
-        if client not in CLIENTS:
+        if client not in CLIENTS or (client==ANDROID_CLIENT)!=(self.trust.audience==ANDROID_AUDIENCE):
             raise DomainError("CLIENT_DENIED")
         principal=self.authenticate(token)
         self.assert_live_session(principal,secret,client)
