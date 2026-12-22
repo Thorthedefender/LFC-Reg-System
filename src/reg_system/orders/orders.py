@@ -1,0 +1,122 @@
+"""Reg-owned cart and order lifecycle; no real funds or external payment calls."""
+from datetime import datetime,timezone
+from time import time
+from lfc_foundation.values import Money,parse_id,format_timestamp
+from lfc_foundation.payments import round_ratio
+from lfc_foundation.permissions import RequestScope,Resource
+from ..domain import DomainError,RegRepository
+
+READ="reg.order.read-self"
+
+
+class Orders:
+    def __init__(self,store,attendee,staff_client,*,clock=time):
+        self.store,self.attendee,self.staff,self.clock=store,attendee,staff_client,clock
+        self.repo=RegRepository(store)
+
+    def now(self):
+        return format_timestamp(datetime.fromtimestamp(int(self.clock()),tz=timezone.utc))
+
+    def _principal(self,secret,token,client):
+        p=self.attendee.session_principal(secret,token,client)
+        if READ not in p.scopes:raise DomainError("ORDER_PERMISSION_DENIED")
+        return p
+
+    def _cart(self,db,scope,cart_id,actor):
+        return db.execute("SELECT state FROM carts WHERE id=? AND org_id=? AND event_id=? AND actor_id=?",
+                          (cart_id,scope.org_id,scope.event_id,actor)).fetchone()
+
+    def create_cart(self,secret,token,client,scope,cart_id):
+        parse_id(cart_id);p=self._principal(secret,token,client)
+        with self.store.transaction() as db:
+            self.attendee.assert_live_session(p,secret,client)
+            if not db.execute("SELECT 1 FROM attendees WHERE org_id=? AND event_id=? AND actor_id=?",(scope.org_id,scope.event_id,p.actor_id)).fetchone():
+                return "ineligible"
+            old=db.execute("SELECT org_id,event_id,actor_id,state FROM carts WHERE id=?",(cart_id,)).fetchone()
+            if old:return "created" if tuple(old[:3])==(scope.org_id,scope.event_id,p.actor_id) else "conflict"
+            db.execute("INSERT INTO carts VALUES(?,?,?,?,?)",(cart_id,scope.org_id,scope.event_id,p.actor_id,"open"))
+            return "created"
+
+    def add(self,secret,token,client,scope,cart_id,hold_id):
+        p=self._principal(secret,token,client);parse_id(hold_id)
+        with self.store.transaction() as db:
+            self.attendee.assert_live_session(p,secret,client)
+            if self._cart(db,scope,cart_id,p.actor_id)!=("open",):return "denied"
+            hold=db.execute("SELECT expires_at,state FROM ticket_holds WHERE id=? AND org_id=? AND event_id=? AND actor_id=?",(hold_id,scope.org_id,scope.event_id,p.actor_id)).fetchone()
+            if not hold or hold[1]!="held" or hold[0]<=self.now():return "hold-unavailable"
+            item=db.execute("SELECT cart_id,active FROM cart_items WHERE hold_id=?",(hold_id,)).fetchone()
+            if item:return "added" if item==(cart_id,1) else "conflict"
+            if db.execute("SELECT count(*) FROM cart_items WHERE cart_id=? AND active=1",(cart_id,)).fetchone()[0]>=20:return "cart-full"
+            db.execute("INSERT INTO cart_items VALUES(?,?,1)",(cart_id,hold_id))
+            return "added"
+
+    def remove(self,secret,token,client,scope,cart_id,hold_id):
+        p=self._principal(secret,token,client)
+        with self.store.transaction() as db:
+            self.attendee.assert_live_session(p,secret,client)
+            if self._cart(db,scope,cart_id,p.actor_id)!=("open",):return "denied"
+            changed=db.execute("UPDATE cart_items SET active=0 WHERE cart_id=? AND hold_id=? AND active=1",(cart_id,hold_id))
+            if changed.rowcount!=1:return "not-found"
+            db.execute("UPDATE ticket_holds SET state='released' WHERE id=? AND actor_id=? AND org_id=? AND event_id=? AND state='held'",(hold_id,p.actor_id,scope.org_id,scope.event_id))
+            return "removed"
+
+    def _order(self,db,order_id,scope,actor,now):
+        row=db.execute("SELECT cart_id,subtotal_minor,discount_minor,tax_minor,fee_minor,total_minor,policy_version,expires_at,state FROM reg_orders WHERE id=? AND org_id=? AND event_id=? AND actor_id=?",(order_id,scope.org_id,scope.event_id,actor)).fetchone()
+        if not row:return None
+        keys=("cart_id","subtotal_minor","discount_minor","tax_minor","fee_minor","total_minor","policy_version","expires_at","state")
+        result=dict(zip(keys,row,strict=True))
+        if result["state"]=="pending" and result["expires_at"]<=now:result["state"]="expired"
+        result.update(order_id=order_id,currency="USD")
+        return result
+
+    def checkout(self,secret,token,client,scope,cart_id,order_id):
+        p=self._principal(secret,token,client);parse_id(order_id);parse_id(cart_id)
+        now=self.now()
+        existing=self._order(self.store.connection,order_id,scope,p.actor_id,now)
+        if existing:return existing if existing["cart_id"]==cart_id else {"state":"conflict"}
+        if self.repo.refresh_event(scope,self.staff,now) not in ("created","refreshed"):
+            return {"state":"event-unavailable"}
+        with self.store.transaction() as db:
+            self.attendee.assert_live_session(p,secret,client)
+            old=db.execute("SELECT cart_id,org_id,event_id,actor_id FROM reg_orders WHERE id=?",(order_id,)).fetchone()
+            if old:
+                return self._order(db,order_id,scope,p.actor_id,now) if tuple(old)==(cart_id,scope.org_id,scope.event_id,p.actor_id) else {"state":"conflict"}
+            if self._cart(db,scope,cart_id,p.actor_id)!=("open",):return {"state":"cart-unavailable"}
+            if db.execute("SELECT state FROM event_refs WHERE org_id=? AND event_id=?",(scope.org_id,scope.event_id)).fetchone()!=("published",):
+                return {"state":"event-unavailable"}
+            policy=db.execute("SELECT version,tax_bps,fee_minor FROM fee_policies WHERE org_id=? AND event_id=? ORDER BY version DESC LIMIT 1",(scope.org_id,scope.event_id)).fetchone()
+            if not policy:return {"state":"policy-required"}
+            lines=db.execute("SELECT h.id,h.tier_id,h.pool_id,h.quantity,h.discount_id,h.subtotal_minor,h.discount_minor,h.total_minor,h.expires_at,h.state,h.actor_id,h.org_id,h.event_id FROM cart_items i JOIN ticket_holds h ON h.id=i.hold_id WHERE i.cart_id=? AND i.active=1 ORDER BY h.id",(cart_id,)).fetchall()
+            if not lines:return {"state":"empty"}
+            if any(l[8]<=now or l[9]!="held" or tuple(l[10:])!=(p.actor_id,scope.org_id,scope.event_id) for l in lines):
+                return {"state":"hold-unavailable"}
+            subtotal=sum(l[5] for l in lines);discount=sum(l[6] for l in lines);net=sum(l[7] for l in lines)
+            if subtotal-discount!=net:raise DomainError("ORDER_PRICE_INTEGRITY")
+            tax=round_ratio(Money(net,"USD"),policy[1],10000).amount_minor
+            total=Money(net+tax+policy[2],"USD").amount_minor
+            expiry=min(l[8] for l in lines)
+            state="confirmed" if total==0 else "pending"
+            db.execute("INSERT INTO reg_orders VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                       (order_id,cart_id,scope.org_id,scope.event_id,p.actor_id,subtotal,discount,tax,policy[2],total,policy[0],expiry,state,now))
+            db.executemany("INSERT INTO order_lines VALUES(?,?,?,?,?,?,?,?,?)",
+                ((order_id,*line[:8]) for line in lines))
+            db.execute("UPDATE carts SET state='checked-out' WHERE id=?",(cart_id,))
+            return self._order(db,order_id,scope,p.actor_id,now)
+
+    def read(self,secret,token,client,scope,order_id):
+        p=self._principal(secret,token,client)
+        row=self.store.connection.execute("SELECT actor_id FROM reg_orders WHERE id=? AND org_id=? AND event_id=?",(order_id,scope.org_id,scope.event_id)).fetchone()
+        if not row:return None
+        resource=Resource("LFC-Reg-System","order",scope.org_id,scope.event_id,order_id,owner_actor_id=row[0])
+        decision=self.attendee.policy.evaluate(READ,RequestScope(scope.org_id,scope.event_id),resource,p,(),now=int(self.clock()))
+        return self._order(self.store.connection,order_id,scope,p.actor_id,self.now()) if decision.allowed else None
+
+    def cancel_pending(self,secret,token,client,scope,order_id):
+        p=self._principal(secret,token,client)
+        with self.store.transaction() as db:
+            self.attendee.assert_live_session(p,secret,client)
+            row=self._order(db,order_id,scope,p.actor_id,self.now())
+            if not row:return "denied"
+            if row["state"]!="pending":return row["state"]
+            db.execute("UPDATE reg_orders SET state='cancelled' WHERE id=? AND state='pending'",(order_id,))
+            return "cancelled"

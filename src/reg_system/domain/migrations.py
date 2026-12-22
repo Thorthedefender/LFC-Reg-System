@@ -30,6 +30,15 @@ MIGRATIONS=(
         "CREATE INDEX holds_pool_expiry ON ticket_holds(pool_id,state,expires_at)",
         "CREATE INDEX holds_discount_expiry ON ticket_holds(discount_id,state,expires_at)",
     )),
+    Migration(5,"Carts immutable order snapshot and synthetic fee policy",(
+        "CREATE TABLE fee_policies(org_id TEXT NOT NULL,event_id TEXT NOT NULL,version INTEGER NOT NULL CHECK(version>=1),tax_bps INTEGER NOT NULL CHECK(tax_bps BETWEEN 0 AND 10000),fee_minor INTEGER NOT NULL CHECK(fee_minor>=0),PRIMARY KEY(org_id,event_id,version),FOREIGN KEY(org_id,event_id) REFERENCES event_refs(org_id,event_id))",
+        "CREATE TABLE carts(id TEXT PRIMARY KEY,org_id TEXT NOT NULL,event_id TEXT NOT NULL,actor_id TEXT NOT NULL REFERENCES attendee_accounts(actor_id),state TEXT NOT NULL CHECK(state IN ('open','checked-out')),UNIQUE(org_id,event_id,id),FOREIGN KEY(org_id,event_id) REFERENCES event_refs(org_id,event_id))",
+        "CREATE TABLE cart_items(cart_id TEXT NOT NULL REFERENCES carts(id),hold_id TEXT PRIMARY KEY REFERENCES ticket_holds(id),active INTEGER NOT NULL CHECK(active IN (0,1)))",
+        "CREATE TABLE reg_orders(id TEXT PRIMARY KEY,cart_id TEXT UNIQUE NOT NULL REFERENCES carts(id),org_id TEXT NOT NULL,event_id TEXT NOT NULL,actor_id TEXT NOT NULL REFERENCES attendee_accounts(actor_id),subtotal_minor INTEGER NOT NULL CHECK(subtotal_minor>=0),discount_minor INTEGER NOT NULL CHECK(discount_minor BETWEEN 0 AND subtotal_minor),tax_minor INTEGER NOT NULL CHECK(tax_minor>=0),fee_minor INTEGER NOT NULL CHECK(fee_minor>=0),total_minor INTEGER NOT NULL CHECK(total_minor=subtotal_minor-discount_minor+tax_minor+fee_minor),policy_version INTEGER NOT NULL,expires_at TEXT NOT NULL,state TEXT NOT NULL CHECK(state IN ('pending','confirmed','cancelled')),created_at TEXT NOT NULL,FOREIGN KEY(org_id,event_id,policy_version) REFERENCES fee_policies(org_id,event_id,version))",
+        "CREATE TABLE order_lines(order_id TEXT NOT NULL REFERENCES reg_orders(id),hold_id TEXT PRIMARY KEY REFERENCES ticket_holds(id),tier_id TEXT NOT NULL REFERENCES ticket_tiers(id),pool_id TEXT NOT NULL REFERENCES ticket_pools(id),quantity INTEGER NOT NULL CHECK(quantity>0),discount_id TEXT REFERENCES ticket_discounts(id),subtotal_minor INTEGER NOT NULL,discount_minor INTEGER NOT NULL,total_minor INTEGER NOT NULL CHECK(total_minor=subtotal_minor-discount_minor))",
+        "CREATE INDEX order_lines_pool ON order_lines(pool_id,order_id)",
+        "CREATE INDEX orders_scope ON reg_orders(org_id,event_id,actor_id)",
+    )),
 )
 
 

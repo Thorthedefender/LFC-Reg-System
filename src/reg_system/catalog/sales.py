@@ -22,8 +22,9 @@ class CatalogSales:
     def _available(db,pool,now):
         row=db.execute("SELECT capacity FROM ticket_pools WHERE id=?",(pool,)).fetchone()
         if row is None:return 0
-        reserved=db.execute("SELECT coalesce(sum(quantity),0) FROM ticket_holds WHERE pool_id=? AND expires_at>? AND state='held'",(pool,now)).fetchone()[0]
-        return max(0,row[0]-reserved)
+        reserved=db.execute("SELECT coalesce(sum(h.quantity),0) FROM ticket_holds h WHERE h.pool_id=? AND h.expires_at>? AND h.state='held' AND NOT EXISTS(SELECT 1 FROM order_lines l WHERE l.hold_id=h.id)",(pool,now)).fetchone()[0]
+        ordered=db.execute("SELECT coalesce(sum(l.quantity),0) FROM order_lines l JOIN reg_orders o ON o.id=l.order_id WHERE l.pool_id=? AND (o.state='confirmed' OR (o.state='pending' AND o.expires_at>?))",(pool,now)).fetchone()[0]
+        return max(0,row[0]-reserved-ordered)
 
     def public_catalog(self,scope):
         now=self._timestamp()
@@ -44,6 +45,7 @@ class CatalogSales:
         if existing:
             if tuple(existing[:6])!=(principal.actor_id,scope.org_id,scope.event_id,tier_id,quantity,discount_code):
                 return {"status":"conflict"}
+            if self.store.connection.execute("SELECT 1 FROM order_lines WHERE hold_id=?",(request_id,)).fetchone():return {"status":"converted","reservation_id":request_id}
             return self._receipt(request_id,existing[6:11],now)
         self._fresh(scope,now)
         with self.store.transaction() as db:
@@ -51,6 +53,7 @@ class CatalogSales:
             old=db.execute("SELECT actor_id,org_id,event_id,tier_id,quantity,discount_code,subtotal_minor,discount_minor,total_minor,expires_at,state FROM ticket_holds WHERE id=?",(request_id,)).fetchone()
             if old:
                 if tuple(old[:6])!=(principal.actor_id,scope.org_id,scope.event_id,tier_id,quantity,discount_code):return {"status":"conflict"}
+                if db.execute("SELECT 1 FROM order_lines WHERE hold_id=?",(request_id,)).fetchone():return {"status":"converted","reservation_id":request_id}
                 return self._receipt(request_id,old[6:11],now)
             event=db.execute("SELECT state FROM event_refs WHERE org_id=? AND event_id=?",(scope.org_id,scope.event_id)).fetchone()
             attendee=db.execute("SELECT id FROM attendees WHERE actor_id=? AND org_id=? AND event_id=?",(principal.actor_id,scope.org_id,scope.event_id)).fetchone()
@@ -68,7 +71,8 @@ class CatalogSales:
                 deal=db.execute("SELECT id,kind,value,max_uses FROM ticket_discounts WHERE org_id=? AND event_id=? AND tier_id=? AND code=? AND sale_starts<=? AND sale_ends>?",
                                 (scope.org_id,scope.event_id,tier_id,discount_code,now,now)).fetchone()
                 if not deal:return {"status":"discount-unavailable"}
-                uses=db.execute("SELECT count(*) FROM ticket_holds WHERE discount_id=? AND state='held' AND expires_at>?",(deal[0],now)).fetchone()[0]
+                uses=db.execute("SELECT count(*) FROM ticket_holds h WHERE h.discount_id=? AND h.state='held' AND h.expires_at>? AND NOT EXISTS(SELECT 1 FROM order_lines l WHERE l.hold_id=h.id)",(deal[0],now)).fetchone()[0]
+                uses+=db.execute("SELECT count(*) FROM order_lines l JOIN reg_orders o ON o.id=l.order_id WHERE l.discount_id=? AND (o.state='confirmed' OR (o.state='pending' AND o.expires_at>?))",(deal[0],now)).fetchone()[0]
                 if uses>=deal[3]:return {"status":"discount-unavailable"}
                 discount=round_ratio(subtotal,deal[2],10000) if deal[1]=="basis-points" else Money(min(deal[2],subtotal.amount_minor),"USD")
                 discount_id=deal[0]
