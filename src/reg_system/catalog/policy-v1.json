@@ -1,0 +1,383 @@
+{
+  "openapi": "3.1.1",
+  "info": {
+    "title": "Registration scoped catalog policy API",
+    "version": "1.0.0"
+  },
+  "x-lfc-provider": "LFC-Reg-System",
+  "x-lfc-capabilities": [
+    "reg.catalog.manage"
+  ],
+  "components": {
+    "schemas": {
+      "Pool": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "capacity": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100000
+          }
+        },
+        "required": [
+          "name",
+          "capacity"
+        ],
+        "additionalProperties": false
+      },
+      "Tier": {
+        "type": "object",
+        "properties": {
+          "pool_id": {
+            "type": "string",
+            "format": "lfc-uuid"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "price_minor": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100000000
+          },
+          "sale_starts": {
+            "type": "string",
+            "format": "lfc-utc-millis"
+          },
+          "sale_ends": {
+            "type": "string",
+            "format": "lfc-utc-millis"
+          },
+          "eligibility": {
+            "type": "string",
+            "enum": [
+              "verified-attendee",
+              "terms-v1"
+            ]
+          }
+        },
+        "required": [
+          "pool_id",
+          "name",
+          "price_minor",
+          "sale_starts",
+          "sale_ends",
+          "eligibility"
+        ],
+        "additionalProperties": false
+      },
+      "Discount": {
+        "type": "object",
+        "properties": {
+          "tier_id": {
+            "type": "string",
+            "format": "lfc-uuid"
+          },
+          "code": {
+            "type": "string",
+            "minLength": 4,
+            "maxLength": 32
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "basis-points",
+              "fixed-minor"
+            ]
+          },
+          "value": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100000000
+          },
+          "sale_starts": {
+            "type": "string",
+            "format": "lfc-utc-millis"
+          },
+          "sale_ends": {
+            "type": "string",
+            "format": "lfc-utc-millis"
+          },
+          "max_uses": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100000
+          }
+        },
+        "required": [
+          "tier_id",
+          "code",
+          "kind",
+          "value",
+          "sale_starts",
+          "sale_ends",
+          "max_uses"
+        ],
+        "additionalProperties": false
+      },
+      "Result": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "created"
+            ]
+          },
+          "resource_id": {
+            "type": "string",
+            "format": "lfc-uuid"
+          }
+        },
+        "required": [
+          "status",
+          "resource_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "securitySchemes": {
+      "staffBearer": {
+        "type": "http",
+        "scheme": "bearer"
+      }
+    }
+  },
+  "paths": {
+    "/internal/v1/orgs/{org_id}/events/{event_id}/pools/{resource_id}": {
+      "put": {
+        "operationId": "putPool",
+        "security": [
+          {
+            "staffBearer": []
+          }
+        ],
+        "x-lfc-permissions": [
+          "reg.catalog.manage"
+        ],
+        "parameters": [
+          {
+            "name": "org_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "lfc-uuid"
+            }
+          },
+          {
+            "name": "event_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "lfc-uuid"
+            }
+          },
+          {
+            "name": "resource_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "lfc-uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Pool"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Created or identical replay",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Result"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed request"
+          },
+          "403": {
+            "description": "Denied"
+          },
+          "409": {
+            "description": "Conflict"
+          },
+          "503": {
+            "description": "Unavailable"
+          }
+        }
+      }
+    },
+    "/internal/v1/orgs/{org_id}/events/{event_id}/tiers/{resource_id}": {
+      "put": {
+        "operationId": "putTier",
+        "security": [
+          {
+            "staffBearer": []
+          }
+        ],
+        "x-lfc-permissions": [
+          "reg.catalog.manage"
+        ],
+        "parameters": [
+          {
+            "name": "org_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "lfc-uuid"
+            }
+          },
+          {
+            "name": "event_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "lfc-uuid"
+            }
+          },
+          {
+            "name": "resource_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "lfc-uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Tier"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Created or identical replay",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Result"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed request"
+          },
+          "403": {
+            "description": "Denied"
+          },
+          "409": {
+            "description": "Conflict"
+          },
+          "503": {
+            "description": "Unavailable"
+          }
+        }
+      }
+    },
+    "/internal/v1/orgs/{org_id}/events/{event_id}/discounts/{resource_id}": {
+      "put": {
+        "operationId": "putDiscount",
+        "security": [
+          {
+            "staffBearer": []
+          }
+        ],
+        "x-lfc-permissions": [
+          "reg.catalog.manage"
+        ],
+        "parameters": [
+          {
+            "name": "org_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "lfc-uuid"
+            }
+          },
+          {
+            "name": "event_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "lfc-uuid"
+            }
+          },
+          {
+            "name": "resource_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "lfc-uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Discount"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Created or identical replay",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Result"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed request"
+          },
+          "403": {
+            "description": "Denied"
+          },
+          "409": {
+            "description": "Conflict"
+          },
+          "503": {
+            "description": "Unavailable"
+          }
+        }
+      }
+    }
+  }
+}
