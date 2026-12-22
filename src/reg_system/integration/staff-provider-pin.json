@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "provider": "LFC-Staff-System",
+  "artifact_version": "0.1.0-dev.5",
+  "source_commit": "a67b1aa43586c22d138cea2d5f8d57d6a49309b7",
+  "artifact_sha256": "afb3b7bb9e2811b5dafa41a465833b90aafe61a3f679fce15581450abb1480ea",
+  "api_version": "1.0.0",
+  "contract_sha256": "2cf91d6fa03ead49eaa30ed234845598bf24d5d9744be09709fedb24f493d8fd",
+  "capability": "staff.event.reference",
+  "scope": "local-test-integration"
+}

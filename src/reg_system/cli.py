@@ -12,7 +12,8 @@ def main():
     parser.add_argument("--foundation-candidate", required=True, type=Path)
     parser.add_argument("--config", type=Path)
     parser.add_argument("--port", type=int, default=0)
-    parser.add_argument("command", choices=("doctor", "serve"))
+    parser.add_argument("--store-root", type=Path)
+    parser.add_argument("command", choices=("doctor", "serve", "migrate"))
     args = parser.parse_args()
     if not 0 <= args.port <= 65535:
         parser.error("Port outside local range.")
@@ -21,7 +22,18 @@ def main():
             from lfc_foundation.config import load_config
             from .runtime import RegRuntime
             from .http_server import LocalServer
-            runtime = RegRuntime(load_config(args.config))
+            config = load_config(args.config)
+            store_root = args.store_root.absolute() if args.store_root is not None else None
+            if args.command == "migrate":
+                if config.profile != "test" or store_root is None:
+                    raise ValueError("Explicit test store required.")
+                from lfc_foundation.data import LocalStore, StoreConfig
+                from .domain import migrate
+                with LocalStore(StoreConfig(store_root, "LFC-Reg-System", "test")) as store:
+                    report = migrate(store)
+                    print(json.dumps(report, sort_keys=True))
+                return 0
+            runtime = RegRuntime(config, store_root)
             try:
                 if not runtime.start()["ready"]:
                     raise ValueError("Registration runtime not ready.")
