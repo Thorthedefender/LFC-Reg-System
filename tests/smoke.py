@@ -71,6 +71,16 @@ with verified_foundation(Path(sys.argv[1])):
         assert left.read_bytes() == right.read_bytes()
         env.pop("PYTHONPATH", None)
         check([sys.executable, str(left)], candidate, env, work)
+        command = [sys.executable, str(left), "--foundation-candidate", str(candidate),
+                   "--config", str(work / "config.json"), "--store-root", str(work / "domain")]
+        missing = subprocess.run(command + ["doctor"], cwd=work, env=env, capture_output=True)
+        assert missing.returncode == 2
+        migrated = subprocess.run(command + ["migrate"], cwd=work, env=env, capture_output=True, check=True)
+        assert json.loads(migrated.stdout)["applied"] == [1, 2]
+        ready = subprocess.run(command + ["doctor"], cwd=work, env=env, capture_output=True, check=True)
+        assert json.loads(ready.stdout)["ready"] is True
+        repeated = subprocess.run(command + ["migrate"], cwd=work, env=env, capture_output=True, check=True)
+        assert json.loads(repeated.stdout)["applied"] == []
         wrong = work / "bad-candidate"; shutil.copytree(candidate, wrong)
         next(wrong.glob("*.pyz")).write_bytes(b"synthetic corruption")
         denied = subprocess.run([sys.executable, str(left), "--foundation-candidate", str(wrong), "doctor"],

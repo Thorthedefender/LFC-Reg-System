@@ -1,0 +1,126 @@
+{
+  "openapi": "3.1.1",
+  "info": {
+    "title": "Staff authoritative event reference",
+    "version": "1.0.0"
+  },
+  "x-lfc-provider": "LFC-Staff-System",
+  "x-lfc-capabilities": [
+    "staff.event.reference"
+  ],
+  "components": {
+    "schemas": {
+      "EventReference": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "format": "lfc-uuid"
+          },
+          "event_id": {
+            "type": "string",
+            "format": "lfc-uuid"
+          },
+          "label": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "starts_at": {
+            "type": "string",
+            "format": "lfc-utc-millis"
+          },
+          "ends_at": {
+            "type": "string",
+            "format": "lfc-utc-millis"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "published",
+              "closed",
+              "cancelled"
+            ]
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647
+          }
+        },
+        "required": [
+          "org_id",
+          "event_id",
+          "label",
+          "starts_at",
+          "ends_at",
+          "state",
+          "revision"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "securitySchemes": {
+      "serviceBearer": {
+        "type": "http",
+        "scheme": "bearer"
+      }
+    }
+  },
+  "paths": {
+    "/internal/v1/orgs/{org_id}/events/{event_id}/reference": {
+      "get": {
+        "operationId": "getEventReference",
+        "security": [
+          {
+            "serviceBearer": []
+          }
+        ],
+        "x-lfc-permissions": [
+          "staff.event.reference"
+        ],
+        "parameters": [
+          {
+            "name": "org_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "lfc-uuid"
+            }
+          },
+          {
+            "name": "event_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "lfc-uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Authoritative event reference",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EventReference"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Denied"
+          },
+          "404": {
+            "description": "Unknown or unpublished"
+          },
+          "503": {
+            "description": "Unavailable"
+          }
+        }
+      }
+    }
+  }
+}
