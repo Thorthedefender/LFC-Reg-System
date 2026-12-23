@@ -2,6 +2,8 @@
 
 LFC-owned attendee registration, capacity, orders, payments, badge and admission authority for Louisiana Furry Convention, LLC. Staff controls event policies through authorized provider APIs; Website presents one public/attendee and staff site. No separate website, cross-service database access or real processor/rail activation.
 
+**Development 0.1.0-dev.30 — [Exact Staff36 provider pin](docs/transactions/013.02-STAFF36_COMMON_RUNTIME.md).** Foundation65 and Registration schema13/account routes unchanged; actual packaged Staff36 integration and local credential regression verified. Existing signed host remains unchanged.
+
 **Development 0.1.0-dev.29 — Registration 013.01: LFC-owned synthetic attendee credentials, Foundation65 and Staff33 unchanged.** The [current coordinated development handoff](https://github.com/Thorthedefender/LFC-Foundation/blob/main/docs/ECOSYSTEM_HANDOFF.md) records the current exact connected cohort; older fixture tests retain their own pins. Foundation dev.65 exact commit `d57bba659e6f349414e3659c346775a4575e848f`. Runnable read-only health/readiness, validated configuration, Foundation lifecycle/contract integration and deterministic independent Python zipapp. Actual Reg-owned event reference, attendee profile, versioned consent history and retention-review data; exact Staff provider contract consumed over verified local HTTPS. Actual test-profile verified attendee issuer binding, client-bound local session, self-read and recovery revocation; external issuer/code exchange, protected production HTTP, real data, payments, deployment and official release remain open.
 
 - [Build scope](docs/BUILD_SCOPE_PLAN.md)
