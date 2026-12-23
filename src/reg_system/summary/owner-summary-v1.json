@@ -22,7 +22,7 @@
           "provider_version": {
             "type": "string",
             "enum": [
-              "0.1.0-dev.24"
+              "0.1.0-dev.25"
             ]
           },
           "contract_version": {
