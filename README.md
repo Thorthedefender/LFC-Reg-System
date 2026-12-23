@@ -2,7 +2,7 @@
 
 LFC-owned attendee registration, capacity, orders, payments, badge and admission authority for Louisiana Furry Convention, LLC. Staff controls event policies through authorized provider APIs; Website presents one public/attendee and staff site. No separate website, cross-service database access or real processor/rail activation.
 
-**Development 0.1.0-dev.26 — Registration 012.14: Foundation61 and Staff31 common runtime.** Foundation dev.61 exact commit `63de67653d8ef973398e2a66cf7a8d76d6abf73b`. Runnable read-only health/readiness, validated configuration, Foundation lifecycle/contract integration and deterministic independent Python zipapp. Actual Reg-owned event reference, attendee profile, versioned consent history and retention-review data; exact Staff provider contract consumed over verified local HTTPS. Actual test-profile verified attendee issuer binding, client-bound local session, self-read and recovery revocation; external issuer/code exchange, protected production HTTP, real data, payments, deployment and official release remain open.
+**Development 0.1.0-dev.26 — Registration 012.14: Foundation61 and Staff31 common runtime.** The [current coordinated development handoff](https://github.com/Thorthedefender/LFC-Foundation/blob/main/docs/ECOSYSTEM_HANDOFF.md) records the current exact connected cohort; older fixture tests retain their own pins. Foundation dev.61 exact commit `63de67653d8ef973398e2a66cf7a8d76d6abf73b`. Runnable read-only health/readiness, validated configuration, Foundation lifecycle/contract integration and deterministic independent Python zipapp. Actual Reg-owned event reference, attendee profile, versioned consent history and retention-review data; exact Staff provider contract consumed over verified local HTTPS. Actual test-profile verified attendee issuer binding, client-bound local session, self-read and recovery revocation; external issuer/code exchange, protected production HTTP, real data, payments, deployment and official release remain open.
 
 - [Build scope](docs/BUILD_SCOPE_PLAN.md)
 - [001 evidence](docs/transactions/001-SCAFFOLD.md)
@@ -41,7 +41,7 @@ PYTHONPATH=src python -m reg_system --foundation-candidate /path/to/candidate --
 PYTHONPATH=src python -m reg_system --foundation-candidate /path/to/candidate --config config/example.json --port 8081 serve
 python tests/smoke.py /path/to/candidate
 python scripts/build.py
-python dist/lfc-reg-system-0.1.0-dev.16.pyz --foundation-candidate /path/to/candidate doctor
+python dist/lfc-reg-system-0.1.0-dev.26.pyz --foundation-candidate /path/to/candidate doctor
 ```
 
 Literal local loopback only, no credentials; `/healthz`, `/readyz`; unknown routes/unsafe methods denied. Separate independent diagnostic service, no Staff or Website runtime required for scaffold, no production listener. Python standard-library transitional local runtime, LFC-owned framework; no external app framework. Tests actual source and packaged HTTP, degraded readiness, invalid config/upstream tamper, byte-identical builds. No GitHub Actions.
