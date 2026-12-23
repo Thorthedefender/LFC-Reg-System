@@ -1,2 +1,2 @@
 """LFC Registration owning service."""
-VERSION = "0.1.0-dev.25"
+VERSION = "0.1.0-dev.26"
