@@ -27,7 +27,7 @@
           "foundation_version": {
             "type": "string",
             "enum": [
-              "0.1.0-dev.58"
+              "0.1.0-dev.59"
             ]
           },
           "ready": {
