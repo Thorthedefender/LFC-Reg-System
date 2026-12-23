@@ -1,20 +1,20 @@
 {
   "artifacts": [
     {
-      "name": "lfc-foundation-0.1.0-dev.61.pyz",
-      "sha256": "b9f5881404ea76a8999d9267ae728d0a853c025e00d2149ee54f7ccfe7c5f7ec",
-      "size": 423678
+      "name": "lfc-foundation-0.1.0-dev.62.pyz",
+      "sha256": "1503992ad27825f63dbf89914fc97564caf79e9056d62a8fee494f8782f0dbf1",
+      "size": 423783
     },
     {
-      "name": "lfc-foundation-0.1.0-dev.61-shared.zip",
-      "sha256": "642cf4a73b16472ad05f394afd3e18dfc4d0bd8bb2a60ecf78eaf2244f78882d",
-      "size": 502847
+      "name": "lfc-foundation-0.1.0-dev.62-shared.zip",
+      "sha256": "0661f184144803c2bf73a02becac41e98aecf2540fa51e0b2c0ddbec31348c41",
+      "size": 513663
     }
   ],
   "compatibility_sha256": "489e1221ec178c9b0351038acb634106e3e4d08d492699740e303f8d53d2ef18",
   "consumer": "LFC-Reg-System",
   "dependencies_sha256": "059dd4a45472de4a20a487a80eea3197def5c531f8cf42b040233a3d8ca981b4",
-  "matrix_sha256": "9b4e4e928412b1089c738fb9c911739198b9dcaebc1eedfa6b4231bdb7cc043d",
+  "matrix_sha256": "bd044c34f804ba840fb7c3b4e5a6884da144ebf73eb44c6c8453f653b40df42f",
   "provider": "LFC-Foundation",
   "required_capabilities": [
     "python-core",
@@ -26,7 +26,7 @@
     "account-connection"
   ],
   "schema_version": 1,
-  "source_commit": "63de67653d8ef973398e2a66cf7a8d76d6abf73b",
+  "source_commit": "b256354f2a8604bfda0387c59c28aaff74119299",
   "status": "development-only",
-  "version": "0.1.0-dev.61"
+  "version": "0.1.0-dev.62"
 }
