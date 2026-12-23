@@ -2,7 +2,7 @@
 
 LFC-owned attendee registration, capacity, orders, payments, badge and admission authority for Louisiana Furry Convention, LLC. Staff controls event policies through authorized provider APIs; Website presents one public/attendee and staff site. No separate website, cross-service database access or real processor/rail activation.
 
-**Development 0.1.0-dev.26 — Registration 012.14: Foundation61 and Staff31 common runtime.** The [current coordinated development handoff](https://github.com/Thorthedefender/LFC-Foundation/blob/main/docs/ECOSYSTEM_HANDOFF.md) records the current exact connected cohort; older fixture tests retain their own pins. Foundation dev.61 exact commit `63de67653d8ef973398e2a66cf7a8d76d6abf73b`. Runnable read-only health/readiness, validated configuration, Foundation lifecycle/contract integration and deterministic independent Python zipapp. Actual Reg-owned event reference, attendee profile, versioned consent history and retention-review data; exact Staff provider contract consumed over verified local HTTPS. Actual test-profile verified attendee issuer binding, client-bound local session, self-read and recovery revocation; external issuer/code exchange, protected production HTTP, real data, payments, deployment and official release remain open.
+**Development 0.1.0-dev.27 — Registration 012.15: Foundation62 and Staff32 common runtime.** The [current coordinated development handoff](https://github.com/Thorthedefender/LFC-Foundation/blob/main/docs/ECOSYSTEM_HANDOFF.md) records the current exact connected cohort; older fixture tests retain their own pins. Foundation dev.62 exact commit `b256354f2a8604bfda0387c59c28aaff74119299`. Runnable read-only health/readiness, validated configuration, Foundation lifecycle/contract integration and deterministic independent Python zipapp. Actual Reg-owned event reference, attendee profile, versioned consent history and retention-review data; exact Staff provider contract consumed over verified local HTTPS. Actual test-profile verified attendee issuer binding, client-bound local session, self-read and recovery revocation; external issuer/code exchange, protected production HTTP, real data, payments, deployment and official release remain open.
 
 - [Build scope](docs/BUILD_SCOPE_PLAN.md)
 - [001 evidence](docs/transactions/001-SCAFFOLD.md)
@@ -41,7 +41,7 @@ PYTHONPATH=src python -m reg_system --foundation-candidate /path/to/candidate --
 PYTHONPATH=src python -m reg_system --foundation-candidate /path/to/candidate --config config/example.json --port 8081 serve
 python tests/smoke.py /path/to/candidate
 python scripts/build.py
-python dist/lfc-reg-system-0.1.0-dev.26.pyz --foundation-candidate /path/to/candidate doctor
+python dist/lfc-reg-system-0.1.0-dev.27.pyz --foundation-candidate /path/to/candidate doctor
 ```
 
 Literal local loopback only, no credentials; `/healthz`, `/readyz`; unknown routes/unsafe methods denied. Separate independent diagnostic service, no Staff or Website runtime required for scaffold, no production listener. Python standard-library transitional local runtime, LFC-owned framework; no external app framework. Tests actual source and packaged HTTP, degraded readiness, invalid config/upstream tamper, byte-identical builds. No GitHub Actions.
@@ -67,3 +67,5 @@ For an isolated test DB use `PYTHONPATH=src python -m reg_system --foundation-ca
 **012.13 — exact Foundation60 and Staff29 common runtime:** [Evidence](docs/transactions/012.13-FOUNDATION60_COMMON_RUNTIME.md). Owning Staff event reference unchanged; registration, badges, synthetic payment and native/browser scopes unchanged.
 
 **012.14 — exact Foundation61 and Staff31 common runtime:** [Evidence](docs/transactions/012.14-FOUNDATION61_COMMON_RUNTIME.md). Staff event reference unchanged; new staff-only department routes do not change Registration API, authorization or synthetic payment.
+
+**012.15 — exact common runtime repin:** Foundation62 and Staff32 event-reference compatibility. No Registration role or grant changes; Staff role review remains Staff-owned. Prior signed cohort unchanged. No live payments or Actions.
