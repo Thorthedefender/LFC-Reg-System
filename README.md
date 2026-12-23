@@ -2,7 +2,7 @@
 
 LFC-owned attendee registration, capacity, orders, payments, badge and admission authority for Louisiana Furry Convention, LLC. Staff controls event policies through authorized provider APIs; Website presents one public/attendee and staff site. No separate website, cross-service database access or real processor/rail activation.
 
-**Development 0.1.0-dev.25 — Registration 012.13: Foundation60 and Staff29 common runtime.** Foundation dev.60 exact commit `3778ff94afa92e5833d7b89a97939f2959c2dfd1`. Runnable read-only health/readiness, validated configuration, Foundation lifecycle/contract integration and deterministic independent Python zipapp. Actual Reg-owned event reference, attendee profile, versioned consent history and retention-review data; exact Staff provider contract consumed over verified local HTTPS. Actual test-profile verified attendee issuer binding, client-bound local session, self-read and recovery revocation; external issuer/code exchange, protected production HTTP, real data, payments, deployment and official release remain open.
+**Development 0.1.0-dev.26 — Registration 012.14: Foundation61 and Staff31 common runtime.** Foundation dev.61 exact commit `63de67653d8ef973398e2a66cf7a8d76d6abf73b`. Runnable read-only health/readiness, validated configuration, Foundation lifecycle/contract integration and deterministic independent Python zipapp. Actual Reg-owned event reference, attendee profile, versioned consent history and retention-review data; exact Staff provider contract consumed over verified local HTTPS. Actual test-profile verified attendee issuer binding, client-bound local session, self-read and recovery revocation; external issuer/code exchange, protected production HTTP, real data, payments, deployment and official release remain open.
 
 - [Build scope](docs/BUILD_SCOPE_PLAN.md)
 - [001 evidence](docs/transactions/001-SCAFFOLD.md)
@@ -65,3 +65,5 @@ For an isolated test DB use `PYTHONPATH=src python -m reg_system --foundation-ca
 **012.12 — exact Foundation59 and Staff28 common runtime:** exact independent signed Foundation59 pin and reviewed owning Staff28 event reference; no Reg API, policy, real payment or protocol change. [Evidence](docs/transactions/012.12-FOUNDATION59_COMMON_RUNTIME.md).
 
 **012.13 — exact Foundation60 and Staff29 common runtime:** [Evidence](docs/transactions/012.13-FOUNDATION60_COMMON_RUNTIME.md). Owning Staff event reference unchanged; registration, badges, synthetic payment and native/browser scopes unchanged.
+
+**012.14 — exact Foundation61 and Staff31 common runtime:** [Evidence](docs/transactions/012.14-FOUNDATION61_COMMON_RUNTIME.md). Staff event reference unchanged; new staff-only department routes do not change Registration API, authorization or synthetic payment.
