@@ -76,6 +76,13 @@ MIGRATIONS=(
     Migration(12, "Native offline client enrollment boundary", (
         "CREATE TABLE offline_device_clients(device_id TEXT PRIMARY KEY REFERENCES offline_devices(id),client TEXT NOT NULL CHECK(client IN ('staff','android-staff')))",
     )),
+    Migration(13,"LFC-owned synthetic attendee credentials and bounded access",(
+        "CREATE TABLE attendee_local_credentials(actor_id TEXT PRIMARY KEY REFERENCES attendee_accounts(actor_id),handle TEXT NOT NULL UNIQUE,scheme TEXT NOT NULL CHECK(scheme='argon2id-v1'),salt BLOB NOT NULL CHECK(length(salt)=16),verifier BLOB NOT NULL CHECK(length(verifier)=32),failures INTEGER NOT NULL CHECK(failures BETWEEN 0 AND 5),locked_until INTEGER NOT NULL CHECK(locked_until>=0))",
+        "CREATE TABLE attendee_local_access(digest TEXT PRIMARY KEY CHECK(length(digest)=64),actor_id TEXT NOT NULL REFERENCES attendee_accounts(actor_id),client TEXT NOT NULL CHECK(client IN ('website-attendee','android-attendee')),generation INTEGER NOT NULL CHECK(generation>=0),issued_at INTEGER NOT NULL,expires_at INTEGER NOT NULL CHECK(expires_at>issued_at),revoked INTEGER NOT NULL CHECK(revoked IN (0,1)))",
+        "CREATE INDEX attendee_local_access_scope ON attendee_local_access(actor_id,client,expires_at)",
+        "CREATE TABLE attendee_local_budget(id INTEGER PRIMARY KEY CHECK(id=1),started_at INTEGER NOT NULL CHECK(started_at>=0),attempts INTEGER NOT NULL CHECK(attempts BETWEEN 1 AND 20))",
+        "CREATE TABLE attendee_local_events(id TEXT PRIMARY KEY,actor_id TEXT NOT NULL REFERENCES attendee_accounts(actor_id),kind TEXT NOT NULL CHECK(kind IN ('created','login','logout','password-changed')),occurred_at INTEGER NOT NULL)",
+    )),
 )
 
 
