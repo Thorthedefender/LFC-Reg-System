@@ -2,6 +2,10 @@
 
 LFC-owned attendee registration, capacity, orders, payments, badge and admission authority for Louisiana Furry Convention, LLC. Staff controls event policies through authorized provider APIs; Website presents one public/attendee and staff site. No separate website, cross-service database access or real processor/rail activation.
 
+**Development 0.1.0-dev.33 — [Exact Staff38 provider pin](docs/transactions/013.05-STAFF38_REFERENCE_PIN.md).** Same exact event-reference contract and Reg schema14, optional recovery and existing permissions unchanged. Selected migration and consumer integration separate.
+
+**Development 0.1.0-dev.32 — [Private attendee recovery](docs/transactions/013.04-LOCAL_ATTENDEE_RECOVERY.md).** Additive schema14 and separate optional private recovery. No implicit activation.
+
 **Development 0.1.0-dev.31 — [Exact Staff37 provider pin](docs/transactions/013.03-STAFF37_REFERENCE_PIN.md).** Same event-reference contract, Foundation65, Registration schema13 and attendee/provider permissions. The delivered Round 3 signed TEST preparation kit remains Reg30/Staff36; new coordinated cohort requires explicit independent review.
 
 **Development 0.1.0-dev.30 — [Exact Staff36 provider pin](docs/transactions/013.02-STAFF36_COMMON_RUNTIME.md).** Foundation65 and Registration schema13/account routes unchanged; actual packaged Staff36 integration and local credential regression verified. Existing signed host remains unchanged.
