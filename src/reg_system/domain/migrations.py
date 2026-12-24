@@ -83,6 +83,10 @@ MIGRATIONS=(
         "CREATE TABLE attendee_local_budget(id INTEGER PRIMARY KEY CHECK(id=1),started_at INTEGER NOT NULL CHECK(started_at>=0),attempts INTEGER NOT NULL CHECK(attempts BETWEEN 1 AND 20))",
         "CREATE TABLE attendee_local_events(id TEXT PRIMARY KEY,actor_id TEXT NOT NULL REFERENCES attendee_accounts(actor_id),kind TEXT NOT NULL CHECK(kind IN ('created','login','logout','password-changed')),occurred_at INTEGER NOT NULL)",
     )),
+    Migration(14,"Separate one-use synthetic attendee recovery codes",(
+        "CREATE TABLE attendee_local_recovery_codes(actor_id TEXT PRIMARY KEY REFERENCES attendee_accounts(actor_id),client TEXT NOT NULL CHECK(client IN ('website-attendee','android-attendee')),digest TEXT NOT NULL UNIQUE CHECK(length(digest)=64),generation INTEGER NOT NULL CHECK(generation>=0),issued_at INTEGER NOT NULL CHECK(issued_at>=0),expires_at INTEGER NOT NULL CHECK(expires_at>issued_at),consumed INTEGER NOT NULL CHECK(consumed IN (0,1)))",
+        "CREATE TABLE attendee_local_recovery_events(id TEXT PRIMARY KEY,actor_id TEXT NOT NULL REFERENCES attendee_accounts(actor_id),client TEXT NOT NULL CHECK(client IN ('website-attendee','android-attendee')),kind TEXT NOT NULL CHECK(kind IN ('issued','recovered')),occurred_at INTEGER NOT NULL CHECK(occurred_at>=0))",
+    )),
 )
 
 

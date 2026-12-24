@@ -1,0 +1,38 @@
+{
+  "version": "1.0.0",
+  "provider": "LFC-Reg-System",
+  "profile": "test",
+  "path": "/local-attendee-recovery/v1/{command}",
+  "transport": "explicit optional private verified loopback HTTPS only",
+  "issuer": "https://reg-local-account.synthetic.invalid",
+  "clients": [
+    "website-attendee",
+    "android-attendee"
+  ],
+  "code_seconds": 604800,
+  "code_bits": 256,
+  "one_active_code_per_account": true,
+  "digest_domain": "LFC-REG-LOCAL-TEST-RECOVERY-V1",
+  "commands": {
+    "issue": {
+      "authentication": "exact-client-bearer-and-current-password",
+      "fields": [
+        "client",
+        "current_password"
+      ],
+      "success": 200
+    },
+    "recover": {
+      "authentication": "exact-client-one-use-recovery-code",
+      "fields": [
+        "client",
+        "handle",
+        "new_password",
+        "recovery_code"
+      ],
+      "success": 200
+    }
+  },
+  "revoke_all_account_sessions_on_recovery": true,
+  "production_authorized": false
+}

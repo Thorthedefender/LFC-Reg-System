@@ -136,11 +136,11 @@ def run(candidate):
                 self.assertEqual(self.local.inspect(access.token,"windows-staff"),{"active":False})
             def test_isolated_additive_migration_preserves_older_accounts(self):
                 with TemporaryDirectory() as tmp,LocalStore(StoreConfig(Path(tmp),"LFC-Reg-System","test")) as old:
-                    MigrationRunner(old).apply(MIGRATIONS[:-1])
+                    MigrationRunner(old).apply(MIGRATIONS[:12])
                     SqliteAudit(old.connection,"LFC-Reg-System").create_schema()
                     external=(new_id(),"https://legacy.synthetic.invalid",new_id(),"active",2,123)
                     with old.transaction() as db:db.execute("INSERT INTO attendee_accounts VALUES(?,?,?,?,?,?)",external)
-                    self.assertFalse(verify_schema(old));migrate(old);self.assertTrue(verify_schema(old))
+                    self.assertFalse(verify_schema(old));self.assertEqual(migrate(old)["applied"],[13,14]);self.assertTrue(verify_schema(old))
                     self.assertEqual(old.connection.execute("SELECT * FROM attendee_accounts").fetchall(),[external])
                     self.assertEqual(old.connection.execute("SELECT count(*) FROM attendee_local_credentials").fetchone(),(0,))
             def test_long_unicode_and_normalized_password(self):
