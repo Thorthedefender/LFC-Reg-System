@@ -76,7 +76,7 @@ with verified_foundation(Path(sys.argv[1])):
         missing = subprocess.run(command + ["doctor"], cwd=work, env=env, capture_output=True)
         assert missing.returncode == 2
         migrated = subprocess.run(command + ["migrate"], cwd=work, env=env, capture_output=True, check=True)
-        assert json.loads(migrated.stdout)["applied"] == [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]
+        assert json.loads(migrated.stdout)["applied"] == [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
         ready = subprocess.run(command + ["doctor"], cwd=work, env=env, capture_output=True, check=True)
         assert json.loads(ready.stdout)["ready"] is True
         repeated = subprocess.run(command + ["migrate"], cwd=work, env=env, capture_output=True, check=True)

@@ -72,7 +72,7 @@ def run(candidate,staff_package):
                 self.addCleanup(close)
                 self.client=StaffEventClient(f"https://127.0.0.1:{server.server_port}",lambda:SecretValue(token.encode()),TlsClientPolicy(ca_file=cert),profile="test")
                 self.reg=LocalStore(StoreConfig(self.reg_root,"LFC-Reg-System","test"));self.addCleanup(self.reg.close)
-                self.assertEqual(migrate(self.reg)["applied"],[1,2,3,4,5,6,7,8,9,10,11,12,13]);self.repo=RegRepository(self.reg)
+                self.assertEqual(migrate(self.reg)["applied"],[1,2,3,4,5,6,7,8,9,10,11,12,13,14]);self.repo=RegRepository(self.reg)
                 self.now="2026-12-22T07:00:00.000Z";self.review="2027-02-01T00:00:00.000Z"
 
             def refresh(self):
@@ -118,7 +118,7 @@ def run(candidate,staff_package):
                     db.execute("INSERT INTO event_refs VALUES(?,?,?,?,?,?,?,?,?)",tuple(ref[k] for k in ("event_id","org_id","label","starts_at","ends_at","state","revision","contract_version","fetched_at")))
                 context=BackupContext("LFC-Reg-System",new_id(),self.now,VERSION,schema_digest(original.connection))
                 key=SecretValue(os.urandom(32));snapshot=encrypt_snapshot(original,context,key)
-                self.assertEqual(migrate(original)["applied"],[2,3,4,5,6,7,8,9,10,11,12,13]);self.assertTrue(verify_schema(original))
+                self.assertEqual(migrate(original)["applied"],[2,3,4,5,6,7,8,9,10,11,12,13,14]);self.assertTrue(verify_schema(original))
                 self.assertEqual(RegRepository(original).create_profile(self.scope,new_id(),new_id(),"Newer",self.review,self.now),"created")
                 target=self.root/"restored"
                 self.assertTrue(restore_snapshot(snapshot,context,key,target)["ready"])

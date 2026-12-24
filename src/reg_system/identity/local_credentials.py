@@ -1,6 +1,6 @@
 """Reg-owned private synthetic attendee account creation and login.
 
-No staff roles, real email verification, public route, reset by request or
+No staff roles, real email verification, public route or
 production credential issuer. Passwords and access secrets are never
 persisted or logged; only versioned password verifiers and token hashes.
 """
@@ -189,6 +189,17 @@ class LocalAttendeeCredentials:
                 self._event(db,actor,"logout",now);logged_out=True
         if not logged_out:raise DomainError("LOCAL_CREDENTIAL_DENIED")
 
+    @staticmethod
+    def _replace_password(db,actor,new,now):
+        """Same generation/revocation boundary for every local password replacement."""
+        salt,verifier=fresh(new)
+        db.execute("UPDATE attendee_local_credentials SET salt=?,verifier=?,failures=0,locked_until=0 WHERE actor_id=?",(salt,verifier,actor))
+        db.execute("UPDATE attendee_accounts SET generation=generation+1,min_issued_at=? WHERE actor_id=?",(now,actor))
+        db.execute("UPDATE attendee_local_access SET revoked=1 WHERE actor_id=?",(actor,))
+        db.execute("UPDATE attendee_sessions SET revoked=1 WHERE actor_id=?",(actor,))
+        db.execute("UPDATE attendee_recoveries SET consumed=1 WHERE actor_id=?",(actor,))
+        db.execute("UPDATE attendee_local_recovery_codes SET consumed=1 WHERE actor_id=?",(actor,))
+
     def change_password(self,token,client,current,new):
         client=_client(client);_digest(token);current=normalized(current);new=normalized(new);now=self._now();changed=False
         if current==new:raise DomainError("LOCAL_CREDENTIAL_DENIED")
@@ -199,12 +210,7 @@ class LocalAttendeeCredentials:
                     actor,_,handle,_,_,_=row
                     proof=self._password_actor(db,handle,current,now)
                     if proof is not None and proof[0]==actor:
-                        salt,verifier=fresh(new)
-                        db.execute("UPDATE attendee_local_credentials SET salt=?,verifier=?,failures=0,locked_until=0 WHERE actor_id=?",(salt,verifier,actor))
-                        db.execute("UPDATE attendee_accounts SET generation=generation+1,min_issued_at=? WHERE actor_id=?",(now,actor))
-                        db.execute("UPDATE attendee_local_access SET revoked=1 WHERE actor_id=?",(actor,))
-                        db.execute("UPDATE attendee_sessions SET revoked=1 WHERE actor_id=?",(actor,))
-                        db.execute("UPDATE attendee_recoveries SET consumed=1 WHERE actor_id=?",(actor,))
+                        self._replace_password(db,actor,new,now)
                         self._event(db,actor,"password-changed",now);changed=True
         if not changed:raise DomainError("LOCAL_CREDENTIAL_DENIED")
 

@@ -66,9 +66,14 @@ class LocalCredentialProvider:
 class LocalCredentialServer(HTTPServer):
     # Single-threaded and bounded handshake/body timeout limits concurrent KDF
     # work on the TEST bench. Owning persistent rate budget is separate.
-    def __init__(self,provider,tls,*,profile,port=0):
+    def __init__(self,provider,tls,*,profile,port=0,recovery=None):
         if profile!="test" or type(provider) is not LocalCredentialProvider or type(tls) is not TlsServerPolicy:
             raise DomainError("REG_TEST_STORE_REQUIRED")
+        if recovery is not None:
+            from .local_recovery_server import LocalRecoveryProvider
+            if type(recovery) is not LocalRecoveryProvider or recovery.root!=provider.root or recovery.clock is not provider.clock:
+                raise DomainError("REG_TEST_STORE_REQUIRED")
+        self.recovery=recovery
         self.provider,self.tls=provider,tls.context()
         super().__init__(("127.0.0.1",port),Handler)
         self.authority=f"127.0.0.1:{self.server_port}"
@@ -102,11 +107,16 @@ class Handler(BaseHTTPRequestHandler):
         if (self.client_address[0]!="127.0.0.1" or self.headers.get_all("Host")!=[self.server.authority]
                 or any(self.headers.get_all(k) is not None for k in ("Cookie","Origin","Referer","Forwarded","X-Forwarded-For","X-Forwarded-Proto","Sec-Fetch-Site","Sec-Fetch-Mode","Transfer-Encoding"))):
             return self.respond(403,{"code":"DENIED"})
-        if not self.path.startswith(PREFIX) or self.path[len(PREFIX):] not in FIELDS:
+        prefix,fields,unauthenticated,provider=PREFIX,FIELDS,UNAUTHENTICATED,self.server.provider
+        if self.server.recovery is not None:
+            from .local_recovery_server import PREFIX as RECOVERY_PREFIX,FIELDS as RECOVERY_FIELDS,UNAUTHENTICATED as RECOVERY_UNAUTHENTICATED
+            if self.path.startswith(RECOVERY_PREFIX):
+                prefix,fields,unauthenticated,provider=RECOVERY_PREFIX,RECOVERY_FIELDS,RECOVERY_UNAUTHENTICATED,self.server.recovery
+        if not self.path.startswith(prefix) or self.path[len(prefix):] not in fields:
             return self.respond(404,{"code":"NOT_FOUND"})
-        command=self.path[len(PREFIX):]
+        command=self.path[len(prefix):]
         headers=self.headers.get_all("Authorization",[])
-        if command in UNAUTHENTICATED:
+        if command in unauthenticated:
             if headers:return self.respond(403,{"code":"DENIED"})
             token=None
         else:
@@ -121,7 +131,7 @@ class Handler(BaseHTTPRequestHandler):
             if len(raw)!=int(length):raise ValueError
             value=decode_canonical(raw)
         except (ValueError,OSError):return self.respond(400,{"code":"INVALID_REQUEST"})
-        try:status,result=self.server.provider.invoke(command,value,token)
+        try:status,result=provider.invoke(command,value,token)
         except Exception:status,result=503,{"code":"UNAVAILABLE"}
         self.respond(status,result)
 
