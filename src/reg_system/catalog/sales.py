@@ -31,8 +31,18 @@ class CatalogSales:
         self._fresh(scope,now)
         if self.repo.event(scope)["state"]!="published":return []
         rows=self.store.connection.execute("SELECT id,pool_id,name,price_minor,sale_starts,sale_ends,eligibility FROM ticket_tiers WHERE org_id=? AND event_id=? AND sale_starts<=? AND sale_ends>? ORDER BY id",(scope.org_id,scope.event_id,now,now)).fetchall()
-        return [{"tier_id":r[0],"name":r[2],"price_minor":r[3],"currency":"USD",
-                 "remaining":self._available(self.store.connection,r[1],now),"eligibility":r[6]} for r in rows]
+        # All tiers using a pool share its availability. Observe each pool
+        # once per response, not once per tier; never reuse between requests.
+        # This is an advisory catalog projection, not a reservation snapshot.
+        remaining={}
+        result=[]
+        for r in rows:
+            pool=r[1]
+            if pool not in remaining:
+                remaining[pool]=self._available(self.store.connection,pool,now)
+            result.append({"tier_id":r[0],"name":r[2],"price_minor":r[3],"currency":"USD",
+                           "remaining":remaining[pool],"eligibility":r[6]})
+        return result
 
     def reserve(self,secret,token,client,scope,request_id,tier_id,quantity,discount_code=None):
         principal=self.attendee.session_principal(secret,token,client)
