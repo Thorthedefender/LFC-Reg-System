@@ -30,7 +30,10 @@ class CatalogSales:
         now=self._timestamp()
         self._fresh(scope,now)
         if self.repo.event(scope)["state"]!="published":return []
-        rows=self.store.connection.execute("SELECT id,pool_id,name,price_minor,sale_starts,sale_ends,eligibility FROM ticket_tiers WHERE org_id=? AND event_id=? AND sale_starts<=? AND sale_ends>? ORDER BY id",(scope.org_id,scope.event_id,now,now)).fetchall()
+        rows=self.store.connection.execute("SELECT id,pool_id,name,price_minor,sale_starts,sale_ends,eligibility FROM ticket_tiers WHERE org_id=? AND event_id=? AND sale_starts<=? AND sale_ends>? ORDER BY id LIMIT 501",(scope.org_id,scope.event_id,now,now)).fetchall()
+        # The public provider already refuses catalogs above 500 rows.
+        # Observe the overflow sentinel before calculating any pool figures.
+        if len(rows)>500:raise DomainError("CATALOG_LIMIT")
         # All tiers using a pool share its availability. Observe each pool
         # once per response, not once per tier; never reuse between requests.
         # This is an advisory catalog projection, not a reservation snapshot.
