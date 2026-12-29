@@ -17,14 +17,16 @@ class PrivacyReview:
         p=self.desk.require(token,scope,ACTION,scope.event_id,"registration")
         values=(scope.org_id,scope.event_id)
         with self.store.transaction() as db:
-            rows=db.execute("SELECT id,attendee_id,kind,created_at,state FROM privacy_requests WHERE org_id=? AND event_id=? ORDER BY created_at,id LIMIT 101",
+            observed=self.now()
+            # Keep current review work ahead of already-reviewed history.
+            rows=db.execute("SELECT id,attendee_id,kind,created_at,state FROM privacy_requests WHERE org_id=? AND event_id=? ORDER BY CASE state WHEN 'pending' THEN 0 ELSE 1 END,created_at,id LIMIT 101",
                             values).fetchall()
             due=db.execute("SELECT id,retention_review_at FROM attendees WHERE org_id=? AND event_id=? AND retention_review_at<=? ORDER BY retention_review_at,id LIMIT 101",
-                           (*values,self.now())).fetchall()
+                           (*values,observed)).fetchall()
             self.desk.audit(db,p,scope,ACTION,scope.event_id,outcome="allowed")
             return {"requests":[dict(zip(("request_id","attendee_id","kind","created_at","state"),r)) for r in rows[:100]],
                     "retention_due":[dict(zip(("attendee_id","review_at"),r)) for r in due[:100]],
-                    "as_of":self.now(),"truncated":len(rows)>100 or len(due)>100}
+                    "as_of":observed,"truncated":len(rows)>100 or len(due)>100}
 
     def review(self,token,scope,request,decision):
         if decision not in ("retain-for-policy-review","refer-to-owner"):raise DomainError("INVALID_REVIEW")
