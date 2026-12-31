@@ -167,6 +167,15 @@ def run(candidate,staff_package):
                 third=badges.reissue(staff_token,self.scope,issued["badge_id"],new_id())
                 self.assertEqual(badges.scan(staff_token,self.scope,new_id(),third["credential"]),"already-confirmed")
                 self.assertEqual(self.reg.connection.execute("SELECT count(*) FROM badges WHERE checked_in_at IS NOT NULL").fetchone()[0],1)
+                # Report uses committed records, not transient UI responses.
+                # Retrying the same operation does not inflate throughput.
+                from reg_system.reporting.admissions import admission_metrics
+                with self.reg.transaction() as db:
+                    report=admission_metrics(db,self.scope,badges.now())
+                recent=report["windows"]["last_1m"]
+                self.assertEqual((recent["recorded_rows"],recent["unique_confirmed_badges"],
+                                  recent["duplicate_rows"],recent["rejected_rows"]),(4,1,2,1))
+                self.assertTrue(report["record_integrity"])
 
             def test_concurrent_scans_admit_once(self):
                 badges,issued,staff_token,order,hold=self.setup_badge()
