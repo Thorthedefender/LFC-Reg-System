@@ -25,14 +25,14 @@ class Portal:
         return {"status":value,"status_label":labels.get(value,"Request processed")}
 
     def order_view(self,secret,token,client,scope,resource):
-        order=self.orders.read(secret,token,client,scope,resource,include_payment=True)
+        order=self.orders.read(secret,token,client,scope,resource,include_payment=True,include_lines=True)
         if not order:return None
         payment=order["_receipt_payment"]
         state=order["state"]
         payment_status=payment[0] if payment else ("not-required" if state=="confirmed" and order["total_minor"]==0 else ("pending" if state=="pending" else "unavailable"))
         captured,refunded=(payment[1],payment[2]) if payment else (0,0)
-        rows=self.store.connection.execute("SELECT l.tier_id,t.name,l.quantity,l.subtotal_minor,l.discount_minor,l.total_minor FROM order_lines l JOIN ticket_tiers t ON t.id=l.tier_id WHERE order_id=? ORDER BY l.hold_id",(resource,)).fetchall()
-        items=[dict(zip(("tier_id","label","quantity","subtotal_minor","discount_minor","total_minor"),row,strict=True)) for row in rows]
+        items=[dict(zip(("tier_id","label","quantity","subtotal_minor","discount_minor","total_minor"),row[1:],strict=True))
+               for row in order["_receipt_lines"]]
         return {"order_id":resource,"status":state,"status_label":STATUS[state],"payment_status":payment_status,
                 "receipt_available":state=="confirmed" and payment_status in ("not-required","captured","refunded"),
                 "currency":"USD","captured_minor":captured,"refunded_minor":refunded,"net_paid_minor":captured-refunded,"subtotal_minor":order["subtotal_minor"],"discount_minor":order["discount_minor"],

@@ -130,13 +130,34 @@ class Orders:
             db.execute("UPDATE carts SET state='checked-out' WHERE id=?",(cart_id,))
             return self._order(db,order_id,scope,p.actor_id,now)
 
-    def read(self,secret,token,client,scope,order_id,*,include_payment=False):
+    def read(self,secret,token,client,scope,order_id,*,include_payment=False,include_lines=False):
         p=self._principal(secret,token,client)
-        row=self.store.connection.execute("SELECT actor_id FROM reg_orders WHERE id=? AND org_id=? AND event_id=?",(order_id,scope.org_id,scope.event_id)).fetchone()
-        if not row:return None
-        resource=Resource("LFC-Reg-System","order",scope.org_id,scope.event_id,order_id,owner_actor_id=row[0])
-        decision=self.attendee.policy.evaluate(READ,RequestScope(scope.org_id,scope.event_id),resource,p,(),now=int(self.clock()))
-        return self._order(self.store.connection,order_id,scope,p.actor_id,self.now(),include_payment=include_payment) if decision.allowed else None
+        # Keep the scoped policy, order/payment projection and optional line
+        # observations in one owning transaction. No external proof or
+        # service refresh runs while the local store is locked.
+        try:
+            with self.store.transaction() as db:
+                self.attendee.assert_live_session(p,secret,client)
+                now=self.now()
+                row=db.execute("SELECT actor_id FROM reg_orders WHERE id=? AND org_id=? AND event_id=?",(order_id,scope.org_id,scope.event_id)).fetchone()
+                if not row:return None
+                resource=Resource("LFC-Reg-System","order",scope.org_id,scope.event_id,order_id,owner_actor_id=row[0])
+                decision=self.attendee.policy.evaluate(READ,RequestScope(scope.org_id,scope.event_id),resource,p,(),now=int(parse_timestamp(now).timestamp()))
+                if not decision.allowed:return None
+                order=self._order(db,order_id,scope,p.actor_id,now,include_payment=include_payment)
+                if order is None:return None
+                if include_lines:
+                    rows=db.execute(
+                        "SELECT l.hold_id,l.tier_id,t.name,l.quantity,l.subtotal_minor,l.discount_minor,l.total_minor "
+                        "FROM order_lines l LEFT JOIN ticket_tiers t ON t.id=l.tier_id WHERE l.order_id=? "
+                        "ORDER BY l.hold_id LIMIT 21",(order_id,)).fetchall()
+                    if len(rows)>20 or any(r[2] is None for r in rows):raise DomainError("ORDER_LIMIT")
+                    order["_receipt_lines"]=rows
+                self.attendee.assert_live_session(p,secret,client)
+                return order
+        except DataError as exc:
+            if isinstance(exc.__cause__,DomainError):raise exc.__cause__ from None
+            raise
 
     def history(self,secret,token,client,scope):
         """Observe the bounded owning order history at one cutoff.

@@ -193,6 +193,7 @@ def run(candidate,staff_package):
                         with self.assertRaises(CommunicationError):own("history")
                         with self.assertRaises(CommunicationError):own("reserve",reservation)
                         with self.assertRaises(CommunicationError):own("checkout",{"cart_id":cart,"order_id":order})
+                        with self.assertRaises(CommunicationError):own("order-lines",{"order_id":order})
                     finally:server.shutdown();thread.join(3)
 
             def test_returning_profile_and_issuer_bound_recovery_tls(self):
@@ -282,6 +283,8 @@ def run(candidate,staff_package):
                         with self.assertRaises(DomainError):self.auth.session_principal(session,web_proof,"website-attendee")
                         self.assertEqual(call("session-close",native_proof,{"session":session}),{"state":"closed"})
                         with self.assertRaises(CommunicationError):call("profile-current",native_proof,{"session":session})
+                        with self.assertRaises(CommunicationError):own("receipt",order_id=order)
+                        with self.assertRaises(CommunicationError):own("order-lines",order_id=order)
                         self.assertIsNotNone(self.auth.session_principal(web_session.secret,web_proof,"website-attendee"))
                     finally:server.shutdown();thread.join(3)
 

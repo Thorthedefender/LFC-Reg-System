@@ -155,10 +155,8 @@ class RegistrationProvider:
         if command=="receipt" and self.client==ANDROID_CLIENT:
             return Portal(authority,clock=self.clock).order_view(*args,body["order_id"])
         if command=="order-lines":
-            order=orders.read(*args,body["order_id"])
+            order=orders.read(*args,body["order_id"],include_lines=True)
             if order is None:return None
-            rows=store.connection.execute("SELECT hold_id,quantity FROM order_lines WHERE order_id=? ORDER BY hold_id LIMIT 21",(body["order_id"],)).fetchall()
-            if len(rows)>20:raise DomainError("ORDER_LIMIT")
-            return {"order_id":body["order_id"],"state":order["state"],"lines":[{"hold_id":r[0],"quantity":r[1]} for r in rows]}
+            return {"order_id":body["order_id"],"state":order["state"],"lines":[{"hold_id":r[0],"quantity":r[3]} for r in order["_receipt_lines"]]}
         if command=="history":return orders.history(*args)
         raise DomainError("INVALID_COMMAND")

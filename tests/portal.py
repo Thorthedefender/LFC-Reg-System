@@ -161,6 +161,45 @@ def run(candidate,staff_package):
                 self.assertEqual((refreshed["status"],refreshed["payment_status"],refreshed["captured_minor"],refreshed["receipt_available"]),
                                  ("confirmed","captured",1001,True))
 
+            def test_receipt_lines_belong_to_same_observation(self):
+                from reg_system.portal.domain import Portal
+                self.admin.fee_policy(self.admin_token,self.scope,1,0,0)
+                order=new_id();cart=self.cart(0,[self.reserve(0)])
+                self.assertEqual(self.checkout(0,cart,order)["state"],"pending")
+                session,access=self.sessions[0]
+                args=(session.secret,access,session.client,self.scope,order)
+                portal=Portal(self.auth,clock=self.clock)
+                read=portal.orders.read
+                def rename_after_observation(*args,**kwargs):
+                    observed=read(*args,**kwargs)
+                    with LocalStore(StoreConfig(self.reg_root,"LFC-Reg-System","test")) as writer:
+                        with writer.transaction() as db:
+                            db.execute("UPDATE ticket_tiers SET name=? WHERE id=?",("New synthetic tier name",self.tier))
+                    return observed
+                with patch.object(portal.orders,"read",side_effect=rename_after_observation):
+                    snapshot=portal.order_view(*args)
+                self.assertEqual(snapshot["items"][0]["label"],"Synthetic tier")
+                self.assertEqual(portal.order_view(*args)["items"][0]["label"],"New synthetic tier name")
+                self.assertNotIn("_receipt_lines",snapshot)
+
+            def test_receipt_requires_live_local_session_after_initial_proof(self):
+                from reg_system.portal.domain import Portal
+                self.admin.fee_policy(self.admin_token,self.scope,1,0,0)
+                order=new_id();cart=self.cart(0,[self.reserve(0)])
+                self.assertEqual(self.checkout(0,cart,order)["state"],"pending")
+                session,access=self.sessions[0]
+                args=(session.secret,access,session.client,self.scope,order)
+                portal=Portal(self.auth,clock=self.clock)
+                original=self.auth.session_principal
+                def close_after_proof(*args):
+                    principal=original(*args)
+                    with LocalStore(StoreConfig(self.reg_root,"LFC-Reg-System","test")) as writer:
+                        AttendeeAuthority(writer,self.attendee_trust,self.introspector,clock=self.clock).close_session(session.secret,access,session.client)
+                    return principal
+                with patch.object(self.auth,"session_principal",side_effect=close_after_proof):
+                    with self.assertRaisesRegex(DomainError,"SESSION_DENIED"):
+                        portal.order_view(*args)
+
             def test_profile_name_and_revision_never_mix_concurrent_edits(self):
                 from reg_system.portal.domain import Portal
                 session,access=self.sessions[0]
