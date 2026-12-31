@@ -1,7 +1,7 @@
 """Reg-owned cart and order lifecycle; no real funds or external payment calls."""
 from datetime import datetime,timezone
 from time import time
-from lfc_foundation.values import Money,parse_id,format_timestamp
+from lfc_foundation.values import Money,parse_id,format_timestamp,parse_timestamp
 from lfc_foundation.payments import round_ratio
 from lfc_foundation.permissions import RequestScope,Resource
 from ..domain import DomainError,RegRepository
@@ -70,7 +70,10 @@ class Orders:
             "LEFT JOIN payment_intents p ON p.order_id=o.id "
             "WHERE o.id=? AND o.org_id=? AND o.event_id=? AND o.actor_id=?",
             (order_id,scope.org_id,scope.event_id,actor)).fetchone()
-        if not row:return None
+        return self._order_projection(order_id,row,now,include_payment=include_payment) if row else None
+
+    @staticmethod
+    def _order_projection(order_id,row,now,*,include_payment=False):
         keys=("cart_id","subtotal_minor","discount_minor","tax_minor","fee_minor","total_minor","policy_version","expires_at","state")
         result=dict(zip(keys,row[:9],strict=True))
         if result["state"]=="pending" and result["expires_at"]<=now and row[9]!="pending":
@@ -123,6 +126,38 @@ class Orders:
         resource=Resource("LFC-Reg-System","order",scope.org_id,scope.event_id,order_id,owner_actor_id=row[0])
         decision=self.attendee.policy.evaluate(READ,RequestScope(scope.org_id,scope.event_id),resource,p,(),now=int(self.clock()))
         return self._order(self.store.connection,order_id,scope,p.actor_id,self.now(),include_payment=include_payment) if decision.allowed else None
+
+    def history(self,secret,token,client,scope):
+        """Observe the bounded owning order history at one cutoff.
+        Each returned order still passes the same scoped self-read policy;
+        no network authentication occurs while holding the store transaction.
+        """
+        p=self._principal(secret,token,client)
+        with self.store.transaction() as db:
+            self.attendee.assert_live_session(p,secret,client)
+            now=self.now()
+            epoch=int(parse_timestamp(now).timestamp())
+            rows=db.execute(
+                "SELECT o.id,o.actor_id,o.cart_id,o.subtotal_minor,o.discount_minor,o.tax_minor,o.fee_minor,"
+                "o.total_minor,o.policy_version,o.expires_at,o.state,"
+                "p.state,p.captured_minor,p.refunded_minor FROM reg_orders o "
+                "LEFT JOIN payment_intents p ON p.order_id=o.id "
+                "WHERE o.org_id=? AND o.event_id=? AND o.actor_id=? "
+                "ORDER BY o.created_at DESC,o.id LIMIT 101",
+                (scope.org_id,scope.event_id,p.actor_id)).fetchall()
+            result=[]
+            for row in rows[:100]:
+                resource=Resource("LFC-Reg-System","order",scope.org_id,scope.event_id,row[0],owner_actor_id=row[1])
+                if not self.attendee.policy.evaluate(READ,RequestScope(scope.org_id,scope.event_id),resource,p,(),now=epoch).allowed:
+                    break
+                result.append(self._order_projection(row[0],row[2:],now))
+            else:
+                # Recheck local session/account state and expiry before returning.
+                self.attendee.assert_live_session(p,secret,client)
+                return {"orders":result,"truncated":len(rows)>100}
+        # No partial list. Preserve the provider's explicit denial mapping
+        # outside the transaction wrapper (which maps exceptions to DataError).
+        raise DomainError("ORDER_PERMISSION_DENIED")
 
     def cancel_pending(self,secret,token,client,scope,order_id):
         p=self._principal(secret,token,client)

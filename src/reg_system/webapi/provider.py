@@ -160,10 +160,5 @@ class RegistrationProvider:
             rows=store.connection.execute("SELECT hold_id,quantity FROM order_lines WHERE order_id=? ORDER BY hold_id LIMIT 21",(body["order_id"],)).fetchall()
             if len(rows)>20:raise DomainError("ORDER_LIMIT")
             return {"order_id":body["order_id"],"state":order["state"],"lines":[{"hold_id":r[0],"quantity":r[1]} for r in rows]}
-        if command=="history":
-            # Select recent orders before applying the existing bounded view.
-            # The UUID is a stable tie-breaker, not a creation timestamp.
-            rows=store.connection.execute("SELECT id FROM reg_orders WHERE org_id=? AND event_id=? AND actor_id=? ORDER BY created_at DESC,id LIMIT 101",
-                                          (scope.org_id,scope.event_id,principal.actor_id)).fetchall()
-            return {"orders":[orders.read(*args,r[0]) for r in rows[:100]],"truncated":len(rows)>100}
+        if command=="history":return orders.history(*args)
         raise DomainError("INVALID_COMMAND")
