@@ -60,15 +60,23 @@ class Orders:
             db.execute("UPDATE ticket_holds SET state='released' WHERE id=? AND actor_id=? AND org_id=? AND event_id=? AND state='held'",(hold_id,p.actor_id,scope.org_id,scope.event_id))
             return "removed"
 
-    def _order(self,db,order_id,scope,actor,now):
-        row=db.execute("SELECT cart_id,subtotal_minor,discount_minor,tax_minor,fee_minor,total_minor,policy_version,expires_at,state FROM reg_orders WHERE id=? AND org_id=? AND event_id=? AND actor_id=?",(order_id,scope.org_id,scope.event_id,actor)).fetchone()
+    def _order(self,db,order_id,scope,actor,now,*,include_payment=False):
+        # Order and payment are changed together by settlement. Observe both
+        # in one statement so a receipt or expiry cannot mix two commits.
+        row=db.execute(
+            "SELECT o.cart_id,o.subtotal_minor,o.discount_minor,o.tax_minor,o.fee_minor,"
+            "o.total_minor,o.policy_version,o.expires_at,o.state,"
+            "p.state,p.captured_minor,p.refunded_minor FROM reg_orders o "
+            "LEFT JOIN payment_intents p ON p.order_id=o.id "
+            "WHERE o.id=? AND o.org_id=? AND o.event_id=? AND o.actor_id=?",
+            (order_id,scope.org_id,scope.event_id,actor)).fetchone()
         if not row:return None
         keys=("cart_id","subtotal_minor","discount_minor","tax_minor","fee_minor","total_minor","policy_version","expires_at","state")
-        result=dict(zip(keys,row,strict=True))
-        if result["state"]=="pending" and result["expires_at"]<=now:
-            pending=db.execute("SELECT 1 FROM payment_intents WHERE order_id=? AND state='pending'",(order_id,)).fetchone()
-            if not pending:result["state"]="expired"
+        result=dict(zip(keys,row[:9],strict=True))
+        if result["state"]=="pending" and result["expires_at"]<=now and row[9]!="pending":
+            result["state"]="expired"
         result.update(order_id=order_id,currency="USD")
+        if include_payment:result["_receipt_payment"]=row[9:] if row[9] is not None else None
         return result
 
     def checkout(self,secret,token,client,scope,cart_id,order_id):
@@ -105,13 +113,13 @@ class Orders:
             db.execute("UPDATE carts SET state='checked-out' WHERE id=?",(cart_id,))
             return self._order(db,order_id,scope,p.actor_id,now)
 
-    def read(self,secret,token,client,scope,order_id):
+    def read(self,secret,token,client,scope,order_id,*,include_payment=False):
         p=self._principal(secret,token,client)
         row=self.store.connection.execute("SELECT actor_id FROM reg_orders WHERE id=? AND org_id=? AND event_id=?",(order_id,scope.org_id,scope.event_id)).fetchone()
         if not row:return None
         resource=Resource("LFC-Reg-System","order",scope.org_id,scope.event_id,order_id,owner_actor_id=row[0])
         decision=self.attendee.policy.evaluate(READ,RequestScope(scope.org_id,scope.event_id),resource,p,(),now=int(self.clock()))
-        return self._order(self.store.connection,order_id,scope,p.actor_id,self.now()) if decision.allowed else None
+        return self._order(self.store.connection,order_id,scope,p.actor_id,self.now(),include_payment=include_payment) if decision.allowed else None
 
     def cancel_pending(self,secret,token,client,scope,order_id):
         p=self._principal(secret,token,client)

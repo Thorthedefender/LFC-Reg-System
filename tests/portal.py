@@ -10,6 +10,7 @@ import tempfile
 from threading import Thread,Barrier
 from concurrent.futures import ThreadPoolExecutor
 import unittest
+from unittest.mock import patch
 
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/"src"))
@@ -131,6 +132,34 @@ def run(candidate,staff_package):
             def checkout(self,index,cart,order):
                 session,access=self.sessions[index]
                 return self.orders.checkout(session.secret,access,session.client,self.scope,cart,order)
+
+            def test_receipt_never_mixes_pending_order_with_later_capture(self):
+                from reg_system.portal.domain import Portal
+                self.admin.fee_policy(self.admin_token,self.scope,1,0,0)
+                order=new_id();cart=self.cart(0,[self.reserve(0)])
+                self.assertEqual(self.checkout(0,cart,order)["state"],"pending")
+                signing=Ed25519PrivateKey.generate()
+                rail=SyntheticRail(self.root/"snapshot-rail",SecretValue(signing.private_bytes_raw()),profile="test")
+                settlement=Settlement(self.reg,signing.public_key().public_bytes_raw(),profile="test")
+                checkout=Checkout(self.reg,self.auth,settlement,rail,self.client,clock=self.clock)
+                session,access=self.sessions[0]
+                args=(session.secret,access,session.client,self.scope,order)
+                portal=Portal(self.auth,clock=self.clock)
+                read=portal.orders.read
+
+                def settle_between_reads(*args,**kwargs):
+                    observed=read(*args,**kwargs)
+                    self.assertEqual(observed["state"],"pending")
+                    self.assertEqual(checkout.pay(*args,new_id())["state"],"captured")
+                    return observed
+
+                with patch.object(portal.orders,"read",side_effect=settle_between_reads):
+                    snapshot=portal.order_view(*args)
+                self.assertEqual((snapshot["status"],snapshot["payment_status"],snapshot["captured_minor"],snapshot["receipt_available"]),
+                                 ("pending","pending",0,False))
+                refreshed=portal.order_view(*args)
+                self.assertEqual((refreshed["status"],refreshed["payment_status"],refreshed["captured_minor"],refreshed["receipt_available"]),
+                                 ("confirmed","captured",1001,True))
 
             def test_actual_verified_tls_portal_self_scope_and_privacy(self):
                 self.admin.fee_policy(self.admin_token,self.scope,1,0,0)

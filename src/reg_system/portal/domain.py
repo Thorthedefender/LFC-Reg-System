@@ -25,9 +25,9 @@ class Portal:
         return {"status":value,"status_label":labels.get(value,"Request processed")}
 
     def order_view(self,secret,token,client,scope,resource):
-        order=self.orders.read(secret,token,client,scope,resource)
+        order=self.orders.read(secret,token,client,scope,resource,include_payment=True)
         if not order:return None
-        payment=self.store.connection.execute("SELECT state,captured_minor,refunded_minor FROM payment_intents WHERE order_id=?",(resource,)).fetchone()
+        payment=order["_receipt_payment"]
         state=order["state"]
         payment_status=payment[0] if payment else ("not-required" if state=="confirmed" and order["total_minor"]==0 else ("pending" if state=="pending" else "unavailable"))
         captured,refunded=(payment[1],payment[2]) if payment else (0,0)
