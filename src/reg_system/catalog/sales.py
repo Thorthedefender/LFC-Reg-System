@@ -1,7 +1,7 @@
 """Exact-price test reservations; one owning transaction prevents overselling."""
 from datetime import datetime,timezone,timedelta
 from time import time
-from lfc_foundation.values import Money,format_timestamp,parse_id
+from lfc_foundation.values import Money,format_timestamp,parse_id,parse_timestamp
 from lfc_foundation.payments import round_ratio
 from ..domain import DomainError,RegRepository
 
@@ -64,6 +64,9 @@ class CatalogSales:
         self._fresh(scope,now)
         with self.store.transaction() as db:
             self.attendee.assert_live_session(principal,secret,client)
+            # Use the same post-refresh, locked time for sale eligibility,
+            # capacity, discount expiry, and the hold's new deadline.
+            now=self._timestamp()
             old=db.execute("SELECT actor_id,org_id,event_id,tier_id,quantity,discount_code,subtotal_minor,discount_minor,total_minor,expires_at,state FROM ticket_holds WHERE id=?",(request_id,)).fetchone()
             if old:
                 if tuple(old[:6])!=(principal.actor_id,scope.org_id,scope.event_id,tier_id,quantity,discount_code):return {"status":"conflict"}
@@ -91,7 +94,7 @@ class CatalogSales:
                 discount=round_ratio(subtotal,deal[2],10000) if deal[1]=="basis-points" else Money(min(deal[2],subtotal.amount_minor),"USD")
                 discount_id=deal[0]
             total=subtotal.amount_minor-discount.amount_minor
-            expires=min(tier[3],format_timestamp(datetime.fromtimestamp(int(self.clock()),tz=timezone.utc)+timedelta(minutes=5)))
+            expires=min(tier[3],format_timestamp(parse_timestamp(now)+timedelta(minutes=5)))
             db.execute("INSERT INTO ticket_holds VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                        (request_id,scope.org_id,scope.event_id,principal.actor_id,tier_id,tier[0],quantity,discount_code,discount_id,subtotal.amount_minor,discount.amount_minor,total,expires,"held"))
             return self._receipt(request_id,(subtotal.amount_minor,discount.amount_minor,total,expires,"held"),now)

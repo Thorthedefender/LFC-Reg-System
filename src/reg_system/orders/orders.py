@@ -88,6 +88,9 @@ class Orders:
             return {"state":"event-unavailable"}
         with self.store.transaction() as db:
             self.attendee.assert_live_session(p,secret,client)
+            # The external reference and transaction wait can cross a hold
+            # deadline. Use one owning observation after acquiring the lock.
+            now=self.now()
             old=db.execute("SELECT cart_id,org_id,event_id,actor_id FROM reg_orders WHERE id=?",(order_id,)).fetchone()
             if old:
                 return self._order(db,order_id,scope,p.actor_id,now) if tuple(old)==(cart_id,scope.org_id,scope.event_id,p.actor_id) else {"state":"conflict"}

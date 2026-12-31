@@ -162,6 +162,60 @@ def run(candidate,staff_package):
                 self.assertEqual(self.orders.cancel_pending(session.secret,access,session.client,self.scope,order),"confirmed")
                 self.assertEqual(self.orders.read(session.secret,access,session.client,self.scope,order)["state"],"confirmed")
 
+            def test_checkout_rechecks_expiry_after_actual_reference(self):
+                from unittest.mock import patch
+                self.assertEqual(self.admin.fee_policy(self.admin_token,self.scope,1,0,0),"created")
+                free=new_id()
+                self.assertEqual(self.admin.tier(self.admin_token,self.scope,free,self.pool,"Free",0,
+                    "2027-01-01T00:00:00.000Z","2027-12-01T00:00:00.000Z","verified-attendee"),"created")
+                hold=self.reserve(0,free);cart=self.cart(0,[hold]);order=new_id()
+                self.epoch+=299
+                access=self.attendee_issuer.issue(self.subjects[0],"reg.attendee.read-self reg.order.read-self").access
+                self.sessions[0]=(self.auth.open_session(access,"website-attendee"),access)
+                real_reference=self.client.reference
+                def delayed_reference(scope):
+                    value=real_reference(scope)
+                    self.epoch+=1
+                    return value
+                with patch.object(self.client,"reference",side_effect=delayed_reference):
+                    result=self.checkout(0,cart,order)
+                self.assertEqual(result,{"state":"hold-unavailable"})
+                self.assertEqual(self.reg.connection.execute("SELECT count(*) FROM reg_orders WHERE id=?",(order,)).fetchone()[0],0)
+                self.assertEqual(self.reg.connection.execute("SELECT state FROM carts WHERE id=?",(cart,)).fetchone()[0],"open")
+                self.assertTrue(all(t["remaining"]==3 for t in self.sales.public_catalog(self.scope)))
+
+            def test_reservation_rechecks_sale_end_after_actual_reference(self):
+                from datetime import datetime,timezone
+                from unittest.mock import patch
+                from lfc_foundation.values import format_timestamp
+                end=format_timestamp(datetime.fromtimestamp(self.epoch+1,tz=timezone.utc))
+                tier=new_id()
+                self.assertEqual(self.admin.tier(self.admin_token,self.scope,tier,self.pool,"Ending sale",0,
+                    "2027-01-01T00:00:00.000Z",end,"verified-attendee"),"created")
+                session,access=self.sessions[0];hold=new_id()
+                real_reference=self.client.reference
+                def delayed_reference(scope):
+                    value=real_reference(scope)
+                    self.epoch+=1
+                    return value
+                with patch.object(self.client,"reference",side_effect=delayed_reference):
+                    result=self.sales.reserve(session.secret,access,session.client,self.scope,hold,tier,1)
+                self.assertEqual(result,{"status":"not-for-sale"})
+                self.assertEqual(self.reg.connection.execute("SELECT count(*) FROM ticket_holds WHERE id=?",(hold,)).fetchone()[0],0)
+
+            def test_checkout_just_before_expiry_and_exact_replay(self):
+                self.assertEqual(self.admin.fee_policy(self.admin_token,self.scope,1,0,0),"created")
+                hold=self.reserve(0);cart=self.cart(0,[hold]);order=new_id()
+                self.epoch+=299
+                access=self.attendee_issuer.issue(self.subjects[0],"reg.attendee.read-self reg.order.read-self").access
+                self.sessions[0]=(self.auth.open_session(access,"website-attendee"),access)
+                result=self.checkout(0,cart,order)
+                self.assertEqual(result["state"],"pending")
+                self.assertEqual(self.checkout(0,cart,order),result)
+                self.epoch+=1
+                self.assertEqual(self.checkout(0,cart,order)["state"],"expired")
+                self.assertEqual(self.reg.connection.execute("SELECT count(*) FROM reg_orders WHERE id=?",(order,)).fetchone()[0],1)
+
             def test_expired_hold_and_cart_remove(self):
                 self.admin.fee_policy(self.admin_token,self.scope,1,0,0)
                 hold=self.reserve(0);cart=self.cart(0,[hold])
