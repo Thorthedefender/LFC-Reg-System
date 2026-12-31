@@ -175,6 +175,38 @@ class AdmissionMetricsTest(unittest.TestCase):
         # Check audit records without exporting any identifiers outside the fixture.
         self.assertTrue(any(b'reg.registration.manage' in bytes(row[0]) and b'allowed' in bytes(row[0]) for row in audit))
 
+    def test_candidate_contract_accepts_actual_payload_and_rejects_extra_or_bad_types(self):
+        from copy import deepcopy
+        from lfc_foundation.contracts import validate_payload,ContractError
+        from lfc_foundation.values import MAX_MINOR
+        from reg_system.reporting.admission_report import candidate_operation
+        report,manager,_,_=self._authorized_desk()
+        self.scan(0,0)
+        payload=report.summary(manager,self.scope);operation=candidate_operation()
+        self.assertEqual(operation.permissions,("reg.registration.manage",))
+        self.assertEqual(operation.security,("staffBearer",))
+        validate_payload(operation.request[1],{})
+        validate_payload(operation.responses["200"],payload)
+        with self.assertRaises(ContractError):validate_payload(operation.request[1],{"scope":self.scope.event_id})
+        for field,value in (("schema_version",True),("synthetic_only",False),("actor","private")):
+            altered=deepcopy(payload);altered[field]=value
+            with self.assertRaises(ContractError):validate_payload(operation.responses["200"],altered)
+        for key,value in (("recorded_rows",MAX_MINOR+1),("duplicate_rows",-1),("direct_confirmed_badges",True),("token","private")):
+            altered=deepcopy(payload);altered["observation"]["windows"]["all"][key]=value
+            with self.assertRaises(ContractError):validate_payload(operation.responses["200"],altered)
+        for field in ("lane_breakdown_available","arrival_time_verified"):
+            altered=deepcopy(payload);altered["observation"][field]=True
+            with self.assertRaises(ContractError):validate_payload(operation.responses["200"],altered)
+
+    def test_invalid_provider_result_never_gets_allowed_audit(self):
+        from unittest.mock import patch
+        from lfc_foundation.data import DataError
+        report,manager,_,_=self._authorized_desk()
+        before=self.store.connection.total_changes
+        with patch("reg_system.reporting.admission_report.admission_metrics",return_value={"unexpected":"private"}):
+            with self.assertRaises(DataError):report.summary(manager,self.scope)
+        self.assertEqual(self.store.connection.total_changes,before)
+
     def test_unauthorized_scanner_cross_event_expiry_and_no_audit(self):
         report,manager,scanner,_=self._authorized_desk()
         before=self.store.connection.total_changes

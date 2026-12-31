@@ -209,6 +209,8 @@ def run(candidate,staff_package):
                 grants=tuple(Grant(actor,"staff",self.org,self.scope.event_id,action,"allow",self.epoch+1000) for actor in actors for action in actions)
                 tokens=[self.staff_issuer.issue(subject," ".join(actions)).access for subject in subjects]
                 provider=DeskProvider(self.reg_root,trust,self.staff_issuer,Directory(),grants,self.client,badges.credential,rail,key.public_key().public_bytes_raw(),profile="test",clock=self.clock)
+                # Candidate contract is not registered in the current Desk.
+                self.assertEqual(provider.invoke(tokens[0],self.org,self.scope.event_id,"admission-summary",self.scope.event_id,{}),(404,{"code":"NOT_FOUND"}))
                 with DeskServer(provider,TlsServerPolicy(self.cert,self.key),profile="test") as server:
                     thread=Thread(target=server.serve_forever,daemon=True);thread.start()
                     try:

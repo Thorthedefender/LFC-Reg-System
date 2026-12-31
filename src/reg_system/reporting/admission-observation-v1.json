@@ -1,0 +1,319 @@
+{
+  "openapi": "3.1.1",
+  "info": {
+    "title": "Reg recorded admission observation candidate",
+    "version": "1.0.0"
+  },
+  "x-lfc-provider": "LFC-Reg-System",
+  "x-lfc-capabilities": [
+    "reg.desk"
+  ],
+  "components": {
+    "schemas": {
+      "Empty": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      },
+      "Scope": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "format": "lfc-uuid"
+          },
+          "event_id": {
+            "type": "string",
+            "format": "lfc-uuid"
+          }
+        },
+        "required": [
+          "org_id",
+          "event_id"
+        ],
+        "additionalProperties": false
+      },
+      "Window": {
+        "type": "object",
+        "properties": {
+          "recorded_rows": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "confirmed_rows": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "unique_confirmed_badges": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "direct_confirmed_badges": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "reconciled_confirmed_badges": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "duplicate_rows": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "rejected_rows": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "unclassified_rows": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "recorded_rows",
+          "confirmed_rows",
+          "unique_confirmed_badges",
+          "direct_confirmed_badges",
+          "reconciled_confirmed_badges",
+          "duplicate_rows",
+          "rejected_rows",
+          "unclassified_rows"
+        ],
+        "additionalProperties": false
+      },
+      "Windows": {
+        "type": "object",
+        "properties": {
+          "all": {
+            "$ref": "#/components/schemas/Window"
+          },
+          "last_60m": {
+            "$ref": "#/components/schemas/Window"
+          },
+          "last_5m": {
+            "$ref": "#/components/schemas/Window"
+          },
+          "last_1m": {
+            "$ref": "#/components/schemas/Window"
+          },
+          "preceding_5m": {
+            "$ref": "#/components/schemas/Window"
+          }
+        },
+        "required": [
+          "all",
+          "last_60m",
+          "last_5m",
+          "last_1m",
+          "preceding_5m"
+        ],
+        "additionalProperties": false
+      },
+      "Rate": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "unavailable",
+              "insufficient-baseline",
+              "elevated",
+              "not-elevated"
+            ]
+          },
+          "current_1m": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "preceding_5m": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "status",
+          "current_1m",
+          "preceding_5m"
+        ],
+        "additionalProperties": false
+      },
+      "Observation": {
+        "type": "object",
+        "properties": {
+          "as_of": {
+            "type": "string",
+            "format": "lfc-utc-millis"
+          },
+          "scope": {
+            "$ref": "#/components/schemas/Scope"
+          },
+          "windows": {
+            "$ref": "#/components/schemas/Windows"
+          },
+          "record_integrity": {
+            "type": "boolean"
+          },
+          "unknown_time_rows": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "direct_recording_rate": {
+            "$ref": "#/components/schemas/Rate"
+          },
+          "lane_breakdown_available": {
+            "type": "boolean",
+            "enum": [
+              false
+            ]
+          },
+          "arrival_time_verified": {
+            "type": "boolean",
+            "enum": [
+              false
+            ]
+          }
+        },
+        "required": [
+          "as_of",
+          "scope",
+          "windows",
+          "record_integrity",
+          "unknown_time_rows",
+          "direct_recording_rate",
+          "lane_breakdown_available",
+          "arrival_time_verified"
+        ],
+        "additionalProperties": false
+      },
+      "AdmissionSummary": {
+        "type": "object",
+        "properties": {
+          "schema_version": {
+            "type": "integer",
+            "enum": [
+              1
+            ]
+          },
+          "provider": {
+            "type": "string",
+            "enum": [
+              "LFC-Reg-System"
+            ]
+          },
+          "synthetic_only": {
+            "type": "boolean",
+            "enum": [
+              true
+            ]
+          },
+          "observation": {
+            "$ref": "#/components/schemas/Observation"
+          }
+        },
+        "required": [
+          "schema_version",
+          "provider",
+          "synthetic_only",
+          "observation"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "securitySchemes": {
+      "staffBearer": {
+        "type": "http",
+        "scheme": "bearer"
+      }
+    }
+  },
+  "paths": {
+    "/staff/v1/orgs/{org_id}/events/{event_id}/admission-summary/{resource_id}": {
+      "post": {
+        "operationId": "admissionSummary",
+        "security": [
+          {
+            "staffBearer": []
+          }
+        ],
+        "x-lfc-permissions": [
+          "reg.registration.manage"
+        ],
+        "parameters": [
+          {
+            "name": "org_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "lfc-uuid"
+            }
+          },
+          {
+            "name": "event_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "lfc-uuid"
+            }
+          },
+          {
+            "name": "resource_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "lfc-uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Empty"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Scoped provider result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdmissionSummary"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request"
+          },
+          "403": {
+            "description": "Denied"
+          },
+          "404": {
+            "description": "Unavailable"
+          },
+          "503": {
+            "description": "Unavailable"
+          }
+        }
+      }
+    }
+  }
+}
