@@ -3,6 +3,7 @@ from datetime import datetime,timezone
 from time import time
 from lfc_foundation.values import Money,parse_id,format_timestamp,parse_timestamp
 from lfc_foundation.payments import round_ratio
+from lfc_foundation.data import DataError
 from lfc_foundation.permissions import RequestScope,Resource
 from ..domain import DomainError,RegRepository
 
@@ -84,9 +85,19 @@ class Orders:
 
     def checkout(self,secret,token,client,scope,cart_id,order_id):
         p=self._principal(secret,token,client);parse_id(order_id);parse_id(cart_id)
-        now=self.now()
-        existing=self._order(self.store.connection,order_id,scope,p.actor_id,now)
-        if existing:return existing if existing["cart_id"]==cart_id else {"state":"conflict"}
+        # An exact retry is a current owning observation, not permission
+        # inherited from the initial external proof. Keep the local session
+        # recheck, timestamp, and joined receipt in the same transaction.
+        # Only new requests need the external Staff reference refresh.
+        try:
+            with self.store.transaction() as db:
+                self.attendee.assert_live_session(p,secret,client)
+                now=self.now()
+                existing=self._order(db,order_id,scope,p.actor_id,now)
+                if existing:return existing if existing["cart_id"]==cart_id else {"state":"conflict"}
+        except DataError as exc:
+            if isinstance(exc.__cause__,DomainError):raise exc.__cause__ from None
+            raise
         if self.repo.refresh_event(scope,self.staff,now) not in ("created","refreshed"):
             return {"state":"event-unavailable"}
         with self.store.transaction() as db:

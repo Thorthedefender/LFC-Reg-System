@@ -173,6 +173,7 @@ def run(candidate,staff_package):
                         self.assertEqual(own("checkout",{"cart_id":cart,"order_id":order})["state"],"pending")
                         self.assertEqual(own("reserve",reservation),{"status":"converted","reservation_id":hold})
                         self.assertEqual(own("test-payment",{"order_id":order,"payment_id":payment})["state"],"captured")
+                        self.assertEqual(own("checkout",{"cart_id":cart,"order_id":order})["state"],"confirmed")
                         history=own("history")
                         self.assertEqual(history["orders"][0]["order_id"],order)
                         self.assertEqual(history["orders"][0]["state"],"confirmed")
@@ -191,6 +192,7 @@ def run(candidate,staff_package):
                         self.assertEqual(own("session-close"),{"state":"closed"})
                         with self.assertRaises(CommunicationError):own("history")
                         with self.assertRaises(CommunicationError):own("reserve",reservation)
+                        with self.assertRaises(CommunicationError):own("checkout",{"cart_id":cart,"order_id":order})
                     finally:server.shutdown();thread.join(3)
 
             def test_returning_profile_and_issuer_bound_recovery_tls(self):

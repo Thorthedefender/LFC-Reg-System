@@ -144,6 +144,41 @@ def run(candidate,staff_package):
                 self.assertEqual(self.sales.reserve(session.secret,access,session.client,self.scope,hold,self.tier,1)["status"],"converted")
                 self.assertEqual(self.orders.cancel_pending(session.secret,access,session.client,self.scope,order),"cancelled")
 
+            def test_checkout_replay_requires_current_local_session(self):
+                from unittest.mock import patch
+                self.assertEqual(self.admin.fee_policy(self.admin_token,self.scope,1,0,0),"created")
+                hold=self.reserve(0);cart=self.cart(0,[hold]);order=new_id()
+                first=self.checkout(0,cart,order)
+                self.assertEqual(first["state"],"pending")
+                session,access=self.sessions[0]
+                original=self.auth.session_principal
+                def interleave(*args):
+                    principal=original(*args)
+                    with LocalStore(StoreConfig(self.reg_root,"LFC-Reg-System","test")) as store:
+                        authority=AttendeeAuthority(store,self.attendee_trust,self.introspector,clock=self.clock)
+                        authority.close_session(session.secret,access,session.client)
+                    return principal
+                with patch.object(self.auth,"session_principal",side_effect=interleave):
+                    with self.assertRaisesRegex(DomainError,"SESSION_DENIED"):
+                        self.checkout(0,cart,order)
+                self.assertEqual(self.reg.connection.execute("SELECT count(*) FROM reg_orders").fetchone()[0],1)
+                self.assertEqual(self.reg.connection.execute("SELECT count(*) FROM order_lines").fetchone()[0],1)
+
+            def test_checkout_replay_current_state_without_reference_refresh(self):
+                from unittest.mock import patch
+                self.assertEqual(self.admin.fee_policy(self.admin_token,self.scope,1,0,0),"created")
+                hold=self.reserve(0);cart=self.cart(0,[hold]);order=new_id()
+                first=self.checkout(0,cart,order)
+                self.assertEqual(first["state"],"pending")
+                self.assertEqual(self.checkout(1,cart,order),{"state":"conflict"})
+                session,access=self.sessions[0]
+                self.assertEqual(self.orders.cancel_pending(session.secret,access,session.client,self.scope,order),"cancelled")
+                with patch.object(self.orders.repo,"refresh_event",side_effect=AssertionError("unexpected Staff refresh")):
+                    self.assertEqual(self.checkout(0,cart,order),dict(first,state="cancelled"))
+                    self.assertEqual(self.checkout(0,new_id(),order),{"state":"conflict"})
+                self.assertEqual(self.reg.connection.execute("SELECT count(*) FROM reg_orders").fetchone()[0],1)
+                self.assertEqual(self.reg.connection.execute("SELECT count(*) FROM order_lines").fetchone()[0],1)
+
             def test_free_order_capacity_retained_after_hold_expiry(self):
                 self.assertEqual(self.admin.fee_policy(self.admin_token,self.scope,1,0,0),"created")
                 free=new_id()
