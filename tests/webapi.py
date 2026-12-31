@@ -278,6 +278,40 @@ def run(candidate,staff_package):
                         self.assertIsNotNone(self.auth.session_principal(web_session.secret,web_proof,"website-attendee"))
                     finally:server.shutdown();thread.join(3)
 
+
+            def test_public_catalog_sale_cutoff_and_as_of_share_observation(self):
+                from datetime import datetime,timezone
+                from unittest.mock import patch
+                from lfc_foundation.values import format_timestamp
+                now=self.epoch
+                stamp=lambda t:format_timestamp(datetime.fromtimestamp(t,timezone.utc))
+                with self.reg.transaction() as db:
+                    db.execute("UPDATE ticket_tiers SET sale_ends=? WHERE id=?",(stamp(now+1),self.tier))
+                future=new_id()
+                self.assertEqual(self.admin.tier(self.admin_token,self.scope,future,self.pool,"Later sale",0,
+                    stamp(now+1),"2027-12-01T00:00:00.000Z","verified-attendee"),"created")
+                original=self.client.reference
+                def advance_after_tls(scope):
+                    result=original(scope)
+                    self.epoch+=1
+                    return result
+                provider=RegistrationProvider(self.reg_root,self.attendee_trust,self.introspector,self.client,profile="test",clock=self.clock)
+                with RegistrationServer(provider,TlsServerPolicy(self.cert,self.key),profile="test") as server:
+                    thread=Thread(target=server.serve_forever,daemon=True);thread.start()
+                    try:
+                        client=ApiClient(HttpTransport(f"https://127.0.0.1:{server.server_port}",tls_policy=TlsClientPolicy(ca_file=self.cert)),retry=RetryPolicy(attempts=1))
+                        path=f"/public/v1/orgs/{self.org}/events/{self.scope.event_id}/catalog"
+                        available=CatalogSales._available
+                        def advance_after_pool(db,pool,at):
+                            value=available(db,pool,at)
+                            self.epoch+=1
+                            return value
+                        with patch.object(self.client,"reference",side_effect=advance_after_tls),patch.object(CatalogSales,"_available",side_effect=advance_after_pool):
+                            result=client.request("GET",path,timeout=3).value
+                        self.assertEqual(result["as_of"],stamp(now+1))
+                        self.assertEqual([r["tier_id"] for r in result["tiers"]],[future])
+                    finally:server.shutdown();thread.join(3)
+
             def test_public_outage_and_synthetic_rail_disabled(self):
                 provider=RegistrationProvider(self.reg_root,self.attendee_trust,self.introspector,self.client,profile="test",clock=self.clock)
                 self.assertEqual(provider.public(self.org,self.other.event_id)[0],503)

@@ -2,6 +2,7 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+import sqlite3
 from unittest.mock import patch
 from lfc_foundation.data import LocalStore,StoreConfig
 from lfc_foundation.values import new_id
@@ -86,6 +87,35 @@ class PoolObservations(unittest.TestCase):
         with self.store.transaction() as db:
             db.execute("UPDATE event_refs SET state='closed' WHERE event_id=?",(self.scope.event_id,))
         self.assertEqual(self.catalog(),{})
+
+    def test_two_pools_observe_one_owning_snapshot(self):
+        # A separate fixture connection attempts an atomic capacity update
+        # after the first pool was read. The response must not mix revisions.
+        observed=[]
+        original=self.sales._available
+        def interleave(db,pool,now):
+            value=original(db,pool,now)
+            if not observed:
+                writer=sqlite3.connect(self.store.path,timeout=0,isolation_level=None)
+                try:
+                    writer.execute("BEGIN IMMEDIATE")
+                    writer.execute("UPDATE ticket_pools SET capacity=capacity-2 WHERE event_id=?",(self.scope.event_id,))
+                    writer.commit()
+                    observed.append("committed")
+                except sqlite3.OperationalError as exc:
+                    writer.rollback()
+                    if "locked" not in str(exc):raise
+                    observed.append("held")
+                finally:writer.close()
+            return value
+        with patch.object(self.sales,"_available",side_effect=interleave):
+            rows=self.catalog()
+        self.assertEqual((rows[self.a]["remaining"],rows[self.c]["remaining"]),(10,5))
+        self.assertEqual(observed,["held"])
+        with self.store.transaction() as db:
+            db.execute("UPDATE ticket_pools SET capacity=capacity-2 WHERE event_id=?",(self.scope.event_id,))
+        new=self.catalog()
+        self.assertEqual((new[self.a]["remaining"],new[self.c]["remaining"]),(8,3))
 
 if __name__=="__main__":
     unittest.main()

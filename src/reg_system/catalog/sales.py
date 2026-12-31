@@ -27,25 +27,34 @@ class CatalogSales:
         return max(0,row[0]-reserved-ordered)
 
     def public_catalog(self,scope):
-        now=self._timestamp()
-        self._fresh(scope,now)
-        if self.repo.event(scope)["state"]!="published":return []
-        rows=self.store.connection.execute("SELECT id,pool_id,name,price_minor,sale_starts,sale_ends,eligibility FROM ticket_tiers WHERE org_id=? AND event_id=? AND sale_starts<=? AND sale_ends>? ORDER BY id LIMIT 501",(scope.org_id,scope.event_id,now,now)).fetchall()
-        # The public provider already refuses catalogs above 500 rows.
-        # Observe the overflow sentinel before calculating any pool figures.
-        if len(rows)>500:raise DomainError("CATALOG_LIMIT")
-        # All tiers using a pool share its availability. Observe each pool
-        # once per response, not once per tier; never reuse between requests.
-        # This is an advisory catalog projection, not a reservation snapshot.
-        remaining={}
-        result=[]
-        for r in rows:
-            pool=r[1]
-            if pool not in remaining:
-                remaining[pool]=self._available(self.store.connection,pool,now)
-            result.append({"tier_id":r[0],"name":r[2],"price_minor":r[3],"currency":"USD",
-                           "remaining":remaining[pool],"eligibility":r[6]})
-        return result
+        return self.public_catalog_observation(scope)[2]
+
+    def public_catalog_observation(self,scope):
+        self._fresh(scope,self._timestamp())
+        # Staff refresh may take time. Observe the current sale window and all
+        # pool quantities under one owning transaction, using one timestamp.
+        # Do not hold the database while fetching the external reference.
+        with self.store.transaction() as db:
+            now=self._timestamp()
+            ref=self.repo.event(scope)
+            state=ref["state"] if ref is not None else None
+            if state!="published":return state,now,[]
+            rows=db.execute("SELECT id,pool_id,name,price_minor,sale_starts,sale_ends,eligibility FROM ticket_tiers WHERE org_id=? AND event_id=? AND sale_starts<=? AND sale_ends>? ORDER BY id LIMIT 501",(scope.org_id,scope.event_id,now,now)).fetchall()
+            if len(rows)<=500:
+                # One read per shared pool, no cross-request cache. The owning
+                # reservation still rechecks all eligibility and capacity.
+                remaining={}
+                result=[]
+                for r in rows:
+                    pool=r[1]
+                    if pool not in remaining:
+                        remaining[pool]=self._available(db,pool,now)
+                    result.append({"tier_id":r[0],"name":r[2],"price_minor":r[3],"currency":"USD",
+                                   "remaining":remaining[pool],"eligibility":r[6]})
+                return state,now,result
+        # Keep the overflow denial distinct from transaction errors and do
+        # not read any capacity for an incomplete catalog.
+        raise DomainError("CATALOG_LIMIT")
 
     def reserve(self,secret,token,client,scope,request_id,tier_id,quantity,discount_code=None):
         principal=self.attendee.session_principal(secret,token,client)

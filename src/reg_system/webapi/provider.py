@@ -64,13 +64,12 @@ class RegistrationProvider:
             with LocalStore(StoreConfig(self.root,"LFC-Reg-System","test")) as store:
                 if not verify_schema(store):return 503,{"code":"UNAVAILABLE"}
                 sales=CatalogSales(store,None,self.staff,clock=self.clock)
-                tiers=sales.public_catalog(scope)
-                ref=RegRepository(store).event(scope)
-                if not ref or not self.public_policy.evaluate("reg.catalog.public",RequestScope(org,event),
-                    Resource("LFC-Reg-System","catalog",org,event,event,published=ref["state"]=="published"),now=int(self.clock())).allowed:
+                state,as_of,tiers=sales.public_catalog_observation(scope)
+                if state is None or not self.public_policy.evaluate("reg.catalog.public",RequestScope(org,event),
+                    Resource("LFC-Reg-System","catalog",org,event,event,published=state=="published"),now=int(parse_timestamp(as_of).timestamp())).allowed:
                     return 404,{"code":"NOT_FOUND"}
                 if len(tiers)>500:return 503,{"code":"UNAVAILABLE"}
-                return 200,{"org_id":org,"event_id":event,"as_of":self.now(),"tiers":tiers}
+                return 200,{"org_id":org,"event_id":event,"as_of":as_of,"tiers":tiers}
         except Exception:return 503,{"code":"UNAVAILABLE"}
 
     def invoke(self,token,org,event,command,body):
