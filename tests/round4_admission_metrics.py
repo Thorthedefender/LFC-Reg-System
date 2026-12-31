@@ -7,6 +7,7 @@ from lfc_foundation.data import LocalStore,StoreConfig
 from lfc_foundation.values import new_id,parse_timestamp,format_timestamp
 from reg_system.domain import DomainError,EventScope,migrate
 from reg_system.reporting.admissions import admission_metrics
+from reg_system.reporting.admission_report import AdmissionReport
 
 NOW="2027-01-15T08:00:00.000Z"
 START="2027-01-01T00:00:00.000Z"
@@ -137,6 +138,51 @@ class AdmissionMetricsTest(unittest.TestCase):
         self.assertFalse(result["record_integrity"])
         self.assertEqual(result["windows"]["all"]["recorded_rows"],0)
         self.assertEqual(result["direct_recording_rate"]["status"],"unavailable")
+
+    def _authorized_desk(self):
+        from lfc_foundation.config import Config
+        from lfc_foundation.identity import SyntheticAuthority,TrustPolicy,SubjectBinding
+        from lfc_foundation.permissions import Grant
+        from reg_system.desk.domain import Desk
+        now=int(parse_timestamp(NOW).timestamp())
+        self.epoch=now
+        clock=lambda:self.epoch
+        trust=TrustPolicy("https://staff.synthetic.invalid","lfc-reg-api","staff",staff_acr="urn:lfc:test:mfa")
+        issuer=SyntheticAuthority(Config(profile="test"),trust,clock=clock)
+        manager,scanner=new_id(),new_id(); manager_actor,scanner_actor=new_id(),new_id()
+        bindings={manager:manager_actor,scanner:scanner_actor}
+        class Directory:
+            def resolve(self,seen,subject):
+                return SubjectBinding(bindings[subject],"staff",True) if seen==trust.issuer and subject in bindings else None
+        grants=(Grant(manager_actor,"staff",self.scope.org_id,self.scope.event_id,"reg.registration.manage","allow",now+300),
+                Grant(scanner_actor,"staff",self.scope.org_id,self.scope.event_id,"reg.badge.checkin","allow",now+300))
+        desk=Desk(self.store,trust,issuer,Directory(),grants,clock=clock)
+        return AdmissionReport(desk),issuer.issue(manager,"reg.registration.manage").access,issuer.issue(scanner,"reg.badge.checkin").access,manager_actor
+
+    def test_authorized_manager_aggregate_and_audit_only(self):
+        report,manager,scanner,actor=self._authorized_desk()
+        self.scan(0,0);self.scan(0,0,result="already-confirmed")
+        data_before=self.store.connection.execute("SELECT count(*) FROM badge_scans").fetchone()[0]
+        audit_before=self.store.connection.execute("SELECT count(*) FROM lfc_audit_v1").fetchone()[0]
+        result=report.summary(manager,self.scope)
+        self.assertEqual((result["schema_version"],result["provider"],result["synthetic_only"]),(1,"LFC-Reg-System",True))
+        self.assertEqual(result["observation"]["windows"]["all"]["unique_confirmed_badges"],1)
+        self.assertEqual(result["observation"]["as_of"],NOW)
+        self.assertNotIn(actor,str(result))
+        self.assertEqual(self.store.connection.execute("SELECT count(*) FROM badge_scans").fetchone()[0],data_before)
+        self.assertEqual(self.store.connection.execute("SELECT count(*) FROM lfc_audit_v1").fetchone()[0],audit_before+1)
+        audit=self.store.connection.execute("SELECT payload FROM lfc_audit_v1").fetchall()
+        # Check audit records without exporting any identifiers outside the fixture.
+        self.assertTrue(any(b'reg.registration.manage' in bytes(row[0]) and b'allowed' in bytes(row[0]) for row in audit))
+
+    def test_unauthorized_scanner_cross_event_expiry_and_no_audit(self):
+        report,manager,scanner,_=self._authorized_desk()
+        before=self.store.connection.total_changes
+        for token,scope in ((scanner,self.scope),(manager,self.other),(manager,self.other_org),("not-a-test-token",self.scope)):
+            with self.assertRaisesRegex(DomainError,"DESK_DENIED"):report.summary(token,scope)
+        self.epoch+=301
+        with self.assertRaisesRegex(DomainError,"DESK_DENIED"):report.summary(manager,self.scope)
+        self.assertEqual(self.store.connection.total_changes,before)
 
     def test_invalid_cutoff_denied_and_no_cached_observation(self):
         with self.store.transaction() as db:
