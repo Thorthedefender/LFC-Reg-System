@@ -19,7 +19,7 @@ class Portal:
     @staticmethod
     def outcome(value):
         labels={"updated":"Profile updated","recorded":"Consent preference recorded","revision-conflict":"Information changed; refresh and retry",
-                "pending":"Privacy request submitted for review","conflict":"Conflicting request","cancelled":"Order cancelled",
+                "pending":"Privacy request submitted for review","reviewed":"Privacy request reviewed; no export or deletion confirmed","conflict":"Conflicting request","cancelled":"Order cancelled",
                 "payment-pending":"Payment outcome pending; cancellation unavailable","expired":"Order expired","confirmed":"Confirmed order requires separate approved change",
                 "unchanged-or-stale":"No new change recorded","invalid-withdrawal":"No matching active consent to withdraw","denied":"Action denied"}
         return {"status":value,"status_label":labels.get(value,"Request processed")}
@@ -68,8 +68,12 @@ class Portal:
         if not self.auth.read_profile(secret,token,client,scope,resource):return None
         with self.store.transaction() as db:
             self.auth.assert_live_session(p,secret,client)
-            old=db.execute("SELECT org_id,event_id,attendee_id,actor_id,kind FROM privacy_requests WHERE id=?",(request_id,)).fetchone()
+            old=db.execute("SELECT org_id,event_id,attendee_id,actor_id,kind,state FROM privacy_requests WHERE id=?",(request_id,)).fetchone()
             expected=(scope.org_id,scope.event_id,resource,p.actor_id,kind)
-            if old:return self.outcome("pending" if tuple(old)==expected else "conflict")
+            if old:
+                # A retry must reflect the owning request's current review
+                # state, not claim new submission or fulfilment. Scope and
+                # request kind must match before returning that state.
+                return self.outcome(old[5] if tuple(old[:5])==expected else "conflict")
             db.execute("INSERT INTO privacy_requests VALUES(?,?,?,?,?,?,?,?)",(request_id,*expected,self.now(),"pending"))
             return self.outcome("pending")

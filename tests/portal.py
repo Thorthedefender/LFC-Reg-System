@@ -195,6 +195,53 @@ def run(candidate,staff_package):
                 self.assertIsNone(portal.profile_view(session.secret,access,session.client,self.other,profile))
                 self.assertEqual(set(read(*args)),{"id","display_name","retention_review_at"})
 
+            def test_privacy_replay_reflects_review_without_claiming_fulfilment(self):
+                from reg_system.desk.domain import Desk
+                from reg_system.reporting.privacy import PrivacyReview
+                reviewer_subject,reviewer_actor=new_id(),new_id()
+                review_token=self.staff_issuer.issue(reviewer_subject,"reg.registration.manage").access
+                review_grant=Grant(reviewer_actor,"staff",self.org,self.scope.event_id,
+                                   "reg.registration.manage","allow",self.epoch+1000)
+                desk=Desk(self.reg,self.staff_trust,self.staff_issuer,
+                          CatalogStaffDirectory(self.staff_trust.issuer,reviewer_subject,reviewer_actor),
+                          (review_grant,),clock=self.clock)
+                review=PrivacyReview(desk)
+                session,access=self.sessions[0]
+                actor=self.auth.authenticate(access).actor_id
+                profile=self.reg.connection.execute("SELECT id FROM attendees WHERE actor_id=?",(actor,)).fetchone()[0]
+                _,other_access=self.sessions[1]
+                other_actor=self.auth.authenticate(other_access).actor_id
+                other_profile=self.reg.connection.execute("SELECT id FROM attendees WHERE actor_id=?",(other_actor,)).fetchone()[0]
+                provider=PortalProvider(self.reg_root,self.attendee_trust,self.introspector,profile="test",clock=self.clock)
+                with PortalServer(provider,TlsServerPolicy(self.cert,self.key),profile="test") as server:
+                    thread=Thread(target=server.serve_forever,daemon=True);thread.start()
+                    try:
+                        client=ApiClient(HttpTransport(f"https://127.0.0.1:{server.server_port}",tls_policy=TlsClientPolicy(ca_file=self.cert)),retry=RetryPolicy(attempts=1))
+                        def submit(request,kind,index=0,resource=profile,scope=None):
+                            s,t=self.sessions[index];scope=scope or self.scope
+                            body={"session":s.secret,"client":s.client,"request_id":request,"kind":kind}
+                            return client.request("POST",f"/attendee/v1/orgs/{scope.org_id}/events/{scope.event_id}/profiles/{resource}/privacy",
+                                                  payload=body,authorization="Bearer "+t,timeout=3).value
+                        for kind,decision in (("delete-review","retain-for-policy-review"),("export-review","refer-to-owner")):
+                            req=new_id()
+                            self.assertEqual(submit(req,kind)["status"],"pending")
+                            self.assertEqual(submit(req,kind)["status"],"pending")
+                            self.assertEqual(review.review(review_token,self.scope,req,decision),"reviewed")
+                            before=self.reg.connection.execute("SELECT * FROM privacy_review_receipts WHERE request_id=?",(req,)).fetchone()
+                            view=submit(req,kind)
+                            self.assertEqual(view,{"status":"reviewed","status_label":"Privacy request reviewed; no export or deletion confirmed"})
+                            self.assertEqual(submit(req,kind),view)
+                            other_kind="export-review" if kind=="delete-review" else "delete-review"
+                            self.assertEqual(submit(req,other_kind)["status"],"conflict")
+                            self.assertEqual(submit(req,kind,index=1,resource=other_profile)["status"],"conflict")
+                            with self.assertRaises(CommunicationError):submit(req,kind,index=1)
+                            with self.assertRaises(CommunicationError):submit(req,kind,scope=self.other)
+                            self.assertEqual(self.reg.connection.execute("SELECT * FROM privacy_review_receipts WHERE request_id=?",(req,)).fetchone(),before)
+                    finally:server.shutdown();thread.join(3)
+                self.assertEqual(self.reg.connection.execute("SELECT count(*) FROM privacy_requests WHERE state='reviewed'").fetchone()[0],2)
+                self.assertEqual(self.reg.connection.execute("SELECT count(*) FROM privacy_review_receipts").fetchone()[0],2)
+                self.assertEqual(self.reg.connection.execute("SELECT count(*) FROM attendees").fetchone()[0],2)
+
             def test_actual_verified_tls_portal_self_scope_and_privacy(self):
                 self.admin.fee_policy(self.admin_token,self.scope,1,0,0)
                 free=new_id();self.admin.tier(self.admin_token,self.scope,free,self.pool,"Free",0,
