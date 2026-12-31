@@ -163,11 +163,15 @@ def run(candidate,staff_package):
                         self.assertEqual(own("profile-create",fields)["state"],"created")
                         self.assertEqual(own("profile-current")["profile"]["attendee_id"],profile)
                         hold,cart,order,payment=[new_id() for _ in range(4)]
-                        self.assertEqual(own("reserve",{"request_id":hold,"tier_id":self.tier,"quantity":1,"discount_code":None})["status"],"held")
+                        reservation={"request_id":hold,"tier_id":self.tier,"quantity":1,"discount_code":None}
+                        held=own("reserve",reservation)
+                        self.assertEqual(held["status"],"held")
+                        self.assertEqual(own("reserve",reservation),held)
                         self.assertEqual(client.request("GET",pub,timeout=3).value["tiers"][0]["remaining"],2)
                         self.assertEqual(own("cart-create",{"cart_id":cart})["state"],"created")
                         self.assertEqual(own("cart-add",{"cart_id":cart,"hold_id":hold})["state"],"added")
                         self.assertEqual(own("checkout",{"cart_id":cart,"order_id":order})["state"],"pending")
+                        self.assertEqual(own("reserve",reservation),{"status":"converted","reservation_id":hold})
                         self.assertEqual(own("test-payment",{"order_id":order,"payment_id":payment})["state"],"captured")
                         history=own("history")
                         self.assertEqual(history["orders"][0]["order_id"],order)
@@ -186,6 +190,7 @@ def run(candidate,staff_package):
                         with self.assertRaises(CommunicationError):own("test-payment",{"order_id":order,"payment_id":payment,"card":"synthetic prohibited"})
                         self.assertEqual(own("session-close"),{"state":"closed"})
                         with self.assertRaises(CommunicationError):own("history")
+                        with self.assertRaises(CommunicationError):own("reserve",reservation)
                     finally:server.shutdown();thread.join(3)
 
             def test_returning_profile_and_issuer_bound_recovery_tls(self):

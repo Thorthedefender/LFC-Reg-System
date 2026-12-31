@@ -2,6 +2,7 @@
 from datetime import datetime,timezone,timedelta
 from time import time
 from lfc_foundation.values import Money,format_timestamp,parse_id,parse_timestamp
+from lfc_foundation.data import DataError
 from lfc_foundation.payments import round_ratio
 from ..domain import DomainError,RegRepository
 
@@ -62,25 +63,26 @@ class CatalogSales:
         parse_id(request_id);parse_id(tier_id)
         if type(quantity) is not int or not 1<=quantity<=10 or (discount_code is not None and (type(discount_code) is not str or len(discount_code)>32)):
             raise DomainError("INVALID_RESERVATION")
-        now=self._timestamp()
-        # Existing exact request remains readable even if Staff is now unavailable.
-        existing=self.store.connection.execute("SELECT actor_id,org_id,event_id,tier_id,quantity,discount_code,subtotal_minor,discount_minor,total_minor,expires_at,state FROM ticket_holds WHERE id=?",(request_id,)).fetchone()
-        if existing:
-            if tuple(existing[:6])!=(principal.actor_id,scope.org_id,scope.event_id,tier_id,quantity,discount_code):
-                return {"status":"conflict"}
-            if self.store.connection.execute("SELECT 1 FROM order_lines WHERE hold_id=?",(request_id,)).fetchone():return {"status":"converted","reservation_id":request_id}
-            return self._receipt(request_id,existing[6:11],now)
+        expected=(principal.actor_id,scope.org_id,scope.event_id,tier_id,quantity,discount_code)
+        # Observe an already committed request without contacting Staff.
+        # The local session recheck and receipt use the same owning snapshot.
+        try:
+            with self.store.transaction() as db:
+                self.attendee.assert_live_session(principal,secret,client)
+                now=self._timestamp()
+                existing=self._existing_receipt(db,request_id,expected,now)
+                if existing is not None:return existing
+        except DataError as exc:
+            if isinstance(exc.__cause__,DomainError):raise exc.__cause__ from None
+            raise
         self._fresh(scope,now)
         with self.store.transaction() as db:
             self.attendee.assert_live_session(principal,secret,client)
             # Use the same post-refresh, locked time for sale eligibility,
             # capacity, discount expiry, and the hold's new deadline.
             now=self._timestamp()
-            old=db.execute("SELECT actor_id,org_id,event_id,tier_id,quantity,discount_code,subtotal_minor,discount_minor,total_minor,expires_at,state FROM ticket_holds WHERE id=?",(request_id,)).fetchone()
-            if old:
-                if tuple(old[:6])!=(principal.actor_id,scope.org_id,scope.event_id,tier_id,quantity,discount_code):return {"status":"conflict"}
-                if db.execute("SELECT 1 FROM order_lines WHERE hold_id=?",(request_id,)).fetchone():return {"status":"converted","reservation_id":request_id}
-                return self._receipt(request_id,old[6:11],now)
+            existing=self._existing_receipt(db,request_id,expected,now)
+            if existing is not None:return existing
             event=db.execute("SELECT state FROM event_refs WHERE org_id=? AND event_id=?",(scope.org_id,scope.event_id)).fetchone()
             attendee=db.execute("SELECT id FROM attendees WHERE actor_id=? AND org_id=? AND event_id=?",(principal.actor_id,scope.org_id,scope.event_id)).fetchone()
             if not event or event[0]!="published" or not attendee:return {"status":"ineligible"}
@@ -107,6 +109,18 @@ class CatalogSales:
             db.execute("INSERT INTO ticket_holds VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                        (request_id,scope.org_id,scope.event_id,principal.actor_id,tier_id,tier[0],quantity,discount_code,discount_id,subtotal.amount_minor,discount.amount_minor,total,expires,"held"))
             return self._receipt(request_id,(subtotal.amount_minor,discount.amount_minor,total,expires,"held"),now)
+
+    @classmethod
+    def _existing_receipt(cls,db,request_id,expected,now):
+        # Hold details and conversion are one SQL observation.
+        row=db.execute("SELECT h.actor_id,h.org_id,h.event_id,h.tier_id,h.quantity,h.discount_code,"
+                       "h.subtotal_minor,h.discount_minor,h.total_minor,h.expires_at,h.state,"
+                       "EXISTS(SELECT 1 FROM order_lines l WHERE l.hold_id=h.id) "
+                       "FROM ticket_holds h WHERE h.id=?",(request_id,)).fetchone()
+        if row is None:return None
+        if tuple(row[:6])!=expected:return {"status":"conflict"}
+        if row[11]:return {"status":"converted","reservation_id":request_id}
+        return cls._receipt(request_id,row[6:11],now)
 
     @staticmethod
     def _receipt(request_id,fields,now):

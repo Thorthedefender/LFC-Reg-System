@@ -10,6 +10,7 @@ import tempfile
 from threading import Thread,Barrier
 from concurrent.futures import ThreadPoolExecutor
 import unittest
+from unittest.mock import patch
 
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/"src"))
@@ -124,6 +125,34 @@ def run(candidate,staff_package):
                 self.assertEqual(self.reserve(self.sales,1,request,"SAVE10")["status"],"conflict")
                 self.assertEqual(self.reserve(self.sales,1,new_id())["status"],"sold-out")
                 self.assertEqual(self.sales.public_catalog(self.scope)[0]["remaining"],0)
+
+            def test_reservation_exact_retry_holds_after_session_revocation(self):
+                req=new_id();self.assertEqual(self.reserve(self.sales,0,req)["status"],"held")
+                session,access=self.sessions[0]
+                original=self.auth.session_principal
+                def interleave(*args):
+                    principal=original(*args)
+                    # The initial proof succeeds, then the actual owning
+                    # session closure commits before the receipt read.
+                    with LocalStore(StoreConfig(self.reg_root,"LFC-Reg-System","test")) as store:
+                        authority=AttendeeAuthority(store,self.attendee_trust,self.introspector,clock=self.clock)
+                        authority.close_session(session.secret,access,session.client)
+                    return principal
+                with patch.object(self.auth,"session_principal",side_effect=interleave):
+                    with self.assertRaises(DomainError):
+                        self.reserve(self.sales,0,req)
+                self.assertEqual(self.reg.connection.execute("SELECT count(*) FROM ticket_holds").fetchone()[0],1)
+
+            def test_reservation_exact_retry_does_not_refresh_staff_or_mix_hold_reads(self):
+                req=new_id();first=self.reserve(self.sales,0,req)
+                reads=[]
+                self.reg.connection.set_trace_callback(lambda sql: reads.append(sql) if "ticket_holds" in sql or "order_lines" in sql else None)
+                try:
+                    with patch.object(self.sales,"_fresh",side_effect=AssertionError("unexpected Staff refresh")):
+                        self.assertEqual(self.reserve(self.sales,0,req),first)
+                finally:self.reg.connection.set_trace_callback(None)
+                self.assertEqual(len(reads),1)
+                self.assertIn("order_lines",reads[0])
 
             def test_concurrent_reservations_never_oversell(self):
                 barrier=Barrier(2)
