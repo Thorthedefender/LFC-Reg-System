@@ -61,10 +61,18 @@ class RegRepository:
             db.execute("INSERT INTO attendees VALUES(?,?,?,?,?,?)",(attendee_id,scope.org_id,scope.event_id,actor_id,display_name,retention_review_at))
             return "created"
 
-    def profile(self,scope,attendee_id,actor_id):
+    def profile(self,scope,attendee_id,actor_id,*,include_revision=False):
         self._scope(scope);identifier(attendee_id);identifier(actor_id)
-        row=self.store.connection.execute("SELECT id,display_name,retention_review_at FROM attendees WHERE org_id=? AND event_id=? AND id=? AND actor_id=?",(scope.org_id,scope.event_id,attendee_id,actor_id)).fetchone()
-        return dict(zip(("id","display_name","retention_review_at"),row,strict=True)) if row else None
+        # A revision for editing must describe the same observed profile.
+        # Query it with the scoped row instead of reading history later.
+        columns="a.id,a.display_name,a.retention_review_at"
+        fields=("id","display_name","retention_review_at")
+        if include_revision:
+            columns+=",coalesce((SELECT max(c.revision) FROM profile_changes c WHERE c.attendee_id=a.id),0)"
+            fields+=("revision",)
+        row=self.store.connection.execute("SELECT "+columns+" FROM attendees a WHERE a.org_id=? AND a.event_id=? AND a.id=? AND a.actor_id=?",
+                                          (scope.org_id,scope.event_id,attendee_id,actor_id)).fetchone()
+        return dict(zip(fields,row,strict=True)) if row else None
 
     def consent(self,scope,attendee_id,actor_id,purpose,policy_version,state,occurred_at,expected_revision,*,guard=None):
         self._scope(scope);identifier(attendee_id);identifier(actor_id);label(policy_version);parse_timestamp(occurred_at)

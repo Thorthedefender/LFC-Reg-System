@@ -39,11 +39,10 @@ class Portal:
                 "tax_minor":order["tax_minor"],"fee_minor":order["fee_minor"],"total_minor":order["total_minor"],"items":items}
 
     def profile_view(self,secret,token,client,scope,resource):
-        view=self.auth.read_profile(secret,token,client,scope,resource)
+        view=self.auth.read_profile(secret,token,client,scope,resource,include_revision=True)
         if not view:return None
-        revision=self.store.connection.execute("SELECT coalesce(max(revision),0) FROM profile_changes WHERE attendee_id=?",(resource,)).fetchone()[0]
         return {"attendee_id":resource,"display_name":view["display_name"],"retention_review_at":view["retention_review_at"],
-                "revision":revision,"status_label":"Profile information"}
+                "revision":view["revision"],"status_label":"Profile information"}
 
     def change(self,secret,token,client,scope,resource,name,revision):
         label(name)

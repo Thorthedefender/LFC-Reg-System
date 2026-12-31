@@ -178,10 +178,10 @@ class AttendeeAuthority:
         # Trusted self-onboarding only, no caller-supplied actor ID; no external HTTP endpoint.
         return self.repo.create_profile(scope,attendee_id,principal.actor_id,display_name,review_at,now,guard=lambda:self.assert_live_session(principal,secret,client))
 
-    def read_profile(self,secret,token,client,scope,attendee_id):
+    def read_profile(self,secret,token,client,scope,attendee_id,*,include_revision=False):
         principal=self.session_principal(secret,token,client)
         row=self.store.connection.execute("SELECT actor_id FROM attendees WHERE org_id=? AND event_id=? AND id=?",(scope.org_id,scope.event_id,attendee_id)).fetchone()
         if not row:return None
         resource=Resource("LFC-Reg-System","attendee",scope.org_id,scope.event_id,attendee_id,owner_actor_id=row[0])
         decision=self.policy.evaluate(READ_SELF,RequestScope(scope.org_id,scope.event_id),resource,principal,(),now=self.now())
-        return self.repo.profile(scope,attendee_id,principal.actor_id) if decision.allowed else None
+        return self.repo.profile(scope,attendee_id,principal.actor_id,include_revision=include_revision) if decision.allowed else None

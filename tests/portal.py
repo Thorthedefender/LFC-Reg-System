@@ -161,6 +161,40 @@ def run(candidate,staff_package):
                 self.assertEqual((refreshed["status"],refreshed["payment_status"],refreshed["captured_minor"],refreshed["receipt_available"]),
                                  ("confirmed","captured",1001,True))
 
+            def test_profile_name_and_revision_never_mix_concurrent_edits(self):
+                from reg_system.portal.domain import Portal
+                session,access=self.sessions[0]
+                actor=self.auth.authenticate(access).actor_id
+                profile=self.reg.connection.execute("SELECT id FROM attendees WHERE actor_id=?",(actor,)).fetchone()[0]
+                portal=Portal(self.auth,clock=self.clock)
+                args=(session.secret,access,session.client,self.scope,profile)
+                original=portal.profile_view(*args)
+                read=self.auth.read_profile
+
+                def edit_after_read(*args,**kwargs):
+                    observed=read(*args,**kwargs)
+                    # Simulate one independently committed profile edit directly
+                    # after the owning profile read has completed.
+                    with LocalStore(StoreConfig(self.reg_root,"LFC-Reg-System","test")) as writer:
+                        with writer.transaction() as db:
+                            db.execute("UPDATE attendees SET display_name=? WHERE id=?",("Concurrent new name",profile))
+                            db.execute("INSERT INTO profile_changes VALUES(?,?,?,?)",
+                                       (profile,1,"display-name","2027-01-15T08:00:00.000Z"))
+                    return observed
+
+                with patch.object(self.auth,"read_profile",side_effect=edit_after_read):
+                    snapshot=portal.profile_view(*args)
+                self.assertEqual(snapshot,original)
+                self.assertEqual((snapshot["display_name"],snapshot["revision"]),("Synthetic attendee",0))
+                self.assertEqual(portal.change(*args,"Stale edit",snapshot["revision"])["status"],"revision-conflict")
+                fresh=portal.profile_view(*args)
+                self.assertEqual((fresh["display_name"],fresh["revision"]),("Concurrent new name",1))
+                self.assertEqual(set(fresh),set(original))
+                other,other_access=self.sessions[1]
+                self.assertIsNone(portal.profile_view(other.secret,other_access,other.client,self.scope,profile))
+                self.assertIsNone(portal.profile_view(session.secret,access,session.client,self.other,profile))
+                self.assertEqual(set(read(*args)),{"id","display_name","retention_review_at"})
+
             def test_actual_verified_tls_portal_self_scope_and_privacy(self):
                 self.admin.fee_policy(self.admin_token,self.scope,1,0,0)
                 free=new_id();self.admin.tier(self.admin_token,self.scope,free,self.pool,"Free",0,
