@@ -90,7 +90,17 @@ class CatalogAdmin:
                 return "tier-unavailable"
             values=(scope.org_id,scope.event_id,tier_id,code,kind,value,starts,ends,max_uses)
             old=db.execute("SELECT org_id,event_id,tier_id,code,kind,value,sale_starts,sale_ends,max_uses FROM ticket_discounts WHERE id=?",(discount_id,)).fetchone()
-            if old:return "created" if tuple(old)==values else "conflict"
+            # An exact immutable retry acknowledges a committed coupon even
+            # after closure. New or changed coupons require a published event.
+            if old and tuple(old)==values:return "created"
+            if not db.execute("SELECT 1 FROM event_refs WHERE org_id=? AND event_id=? AND state='published'",(scope.org_id,scope.event_id)).fetchone():
+                return "event-unavailable"
+            if old:return "conflict"
+            # A duplicate code in the same tier is an expected business
+            # conflict, not a storage failure. Check under the insertion lock.
+            if db.execute("SELECT 1 FROM ticket_discounts WHERE org_id=? AND event_id=? AND tier_id=? AND code=?",
+                          (scope.org_id,scope.event_id,tier_id,code)).fetchone():
+                return "conflict"
             db.execute("INSERT INTO ticket_discounts VALUES(?,?,?,?,?,?,?,?,?,?)",(discount_id,*values))
             self.audit(db,principal,scope,tier_id)
             return "created"

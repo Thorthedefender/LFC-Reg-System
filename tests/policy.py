@@ -63,10 +63,32 @@ def run(candidate):
                             self.assertEqual(malformed.exception.status,400)
                             sale={"sale_starts":"2027-01-01T00:00:00.000Z","sale_ends":"2027-01-02T00:00:00.000Z"}
                             self.assertEqual(put("tiers",tier,{"pool_id":pool,"name":"Synthetic tier","price_minor":1000,"eligibility":"verified-attendee",**sale})["status"],"created")
-                            self.assertEqual(put("discounts",discount,{"tier_id":tier,"code":"SAVE10","kind":"basis-points","value":1000,"max_uses":1,**sale})["status"],"created")
+                            coupon={"tier_id":tier,"code":"SAVE10","kind":"basis-points","value":1000,"max_uses":1,**sale}
+                            self.assertEqual(put("discounts",discount,coupon)["status"],"created")
+                            self.assertEqual(put("discounts",discount,coupon)["status"],"created")
+                            with self.subTest("duplicate code is a business conflict"):
+                                with self.assertRaises(CommunicationError) as duplicate:
+                                    put("discounts",new_id(),coupon)
+                                self.assertEqual(duplicate.exception.status,409)
+                            with self.assertRaises(CommunicationError) as changed:
+                                put("discounts",discount,{**coupon,"value":2000})
+                            self.assertEqual(changed.exception.status,409)
+                            with LocalStore(StoreConfig(reg_root,"LFC-Reg-System","test")) as store:
+                                with store.transaction() as db:
+                                    db.execute("UPDATE event_refs SET state='closed',revision=2 WHERE org_id=? AND event_id=?",(org,event))
+                            # A lost response is recoverable, but closure holds all new discounts.
+                            self.assertEqual(put("discounts",discount,coupon)["status"],"created")
+                            with self.subTest("closed reference refuses a new coupon"):
+                                with self.assertRaises(CommunicationError) as closed:
+                                    put("discounts",new_id(),{**coupon,"code":"NEWCODE"})
+                                self.assertEqual(closed.exception.status,409)
+                            with self.assertRaises(CommunicationError) as changed_closed:
+                                put("discounts",discount,{**coupon,"value":2000})
+                            self.assertEqual(changed_closed.exception.status,409)
                         finally:server.shutdown();thread.join(3)
                     with LocalStore(StoreConfig(reg_root,"LFC-Reg-System","test")) as store:
                         self.assertEqual(store.connection.execute("SELECT capacity FROM ticket_pools").fetchall(),[(2,)])
+                        self.assertEqual(store.connection.execute("SELECT id,code,value,max_uses FROM ticket_discounts").fetchall(),[(discount,"SAVE10",1000,1)])
                         self.assertEqual(store.connection.execute("SELECT count(*) FROM lfc_audit_v1").fetchone()[0],3)
         result=unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.loadTestsFromTestCase(PolicyTests))
         return 0 if result.wasSuccessful() else 1

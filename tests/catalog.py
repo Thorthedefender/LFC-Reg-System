@@ -133,6 +133,24 @@ def run_suite(candidate,staff):
                 self.assertEqual(self.reserve(self.sales,1,new_id())["status"],"sold-out")
                 self.assertEqual(self.sales.public_catalog(self.scope)[0]["remaining"],0)
 
+            def test_discount_creation_holds_after_owning_staff_closure(self):
+                discount=new_id();starts="2027-01-01T00:00:00.000Z";ends="2027-12-01T00:00:00.000Z"
+                def put(rid,code,value=1000):
+                    return self.admin.discount(self.admin_token,self.scope,rid,self.tier,code,"basis-points",value,starts,ends,2)
+                self.assertEqual(put(discount,"SAVE10"),"created")
+                self.assertEqual(self.reserve(self.sales,0,new_id(),"SAVE10")["total_minor"],901)
+                with LocalStore(StoreConfig(self.staff_root,"LFC-Staff-System","test")) as store:
+                    self.assertEqual(StaffRepository(store).transition(StaffScope(self.org,self.scope.event_id),1,"closed"),"updated")
+                self.assertEqual(self.repo.refresh_event(self.scope,self.client,self.repo.event(self.scope)["fetched_at"]),"refreshed")
+                self.assertEqual(self.repo.event(self.scope)["state"],"closed")
+                audit=self.reg.connection.execute("SELECT count(*) FROM lfc_audit_v1").fetchone()[0]
+                self.assertEqual(put(discount,"SAVE10"),"created")
+                self.assertEqual(put(new_id(),"NEWCODE"),"event-unavailable")
+                self.assertEqual(put(discount,"SAVE10",2000),"event-unavailable")
+                self.assertEqual(self.reg.connection.execute("SELECT id,code,value,max_uses FROM ticket_discounts").fetchall(),[(discount,"SAVE10",1000,2)])
+                self.assertEqual(self.reg.connection.execute("SELECT count(*) FROM lfc_audit_v1").fetchone()[0],audit)
+                self.assertEqual(self.reg.connection.execute("PRAGMA foreign_key_check").fetchall(),[])
+
             def test_reservation_exact_retry_holds_after_session_revocation(self):
                 req=new_id();self.assertEqual(self.reserve(self.sales,0,req)["status"],"held")
                 session,access=self.sessions[0]
