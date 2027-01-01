@@ -258,7 +258,12 @@ def run(candidate,staff_package):
                         self.assertEqual(call("reconciliation",self.scope.event_id)["pending_refund_count"],1)
                         self.assertEqual(call("refund-approve",refund)["status"],"denied")
                         self.assertEqual(call("refund-approve",refund,index=1)["status"],"approved")
+                        with self.subTest(stage="approved refund request receipt"):
+                            self.assertEqual(call("refund-request",refund,{"payment_id":payment,"amount_minor":100})["status"],"approved")
                         self.assertEqual(call("refund-execute",refund)["status"],"settled")
+                        with self.subTest(stage="settled partial refund receipt"):
+                            self.assertEqual(call("refund-request",refund,{"payment_id":payment,"amount_minor":100})["status"],"settled")
+                        self.assertEqual(self.reg.connection.execute("SELECT count(*) FROM refund_requests").fetchone()[0],1)
                         self.assertEqual(call("finance",self.scope.event_id)["refunded_minor"],100)
                         proof=call("settlement-status",paid_order)
                         self.assertTrue(proof["verified"]);self.assertFalse(proof["nonrefunded_settlement"])

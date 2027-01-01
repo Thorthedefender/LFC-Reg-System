@@ -286,6 +286,59 @@ def run(candidate,staff_package):
                 self.assertEqual(self.sales.public_catalog(self.scope)[0]["remaining"],3)
                 self.assertTrue(self.settle.reconcile(self.rail.events())["reconciled"])
 
+            def test_refund_request_receipt_tracks_owning_state_without_new_mutation(self):
+                order,payment=self.prepare_payment()
+                self.assertEqual(self.pay_order(order,payment)["state"],"captured")
+                subjects=[new_id(),new_id()];actors=[new_id(),new_id()]
+                directory_map=dict(zip(subjects,actors,strict=True))
+                trust=self.staff_trust
+                class Directory:
+                    def resolve(self,issuer,subject):
+                        return SubjectBinding(directory_map[subject],"staff",True) if issuer==trust.issuer and subject in directory_map else None
+                grants=tuple(Grant(actor,"staff",self.org,self.scope.event_id,action,"allow",self.epoch+1000)
+                             for actor in actors for action in ("reg.refund.request","reg.refund.execute"))
+                tokens=[self.staff_issuer.issue(subject,"reg.refund.request reg.refund.execute").access for subject in subjects]
+                refunds=Refunds(self.reg,trust,self.staff_issuer,Directory(),grants,self.settle,self.rail,clock=self.clock)
+                request=new_id()
+                def replay(index=0,scope=self.scope,rid=request,amount=1001):
+                    return refunds.request(tokens[index],scope,payment,rid,amount)
+                def snapshot():
+                    return (self.reg.connection.execute("SELECT * FROM refund_requests ORDER BY id").fetchall(),
+                            self.reg.connection.execute("SELECT * FROM ledger_postings ORDER BY event_id,account").fetchall(),
+                            self.reg.connection.execute("SELECT count(*) FROM lfc_audit_v1").fetchone(),
+                            len(self.rail.events()))
+                def check_receipt(expected):
+                    before=snapshot()
+                    self.assertEqual(replay(),expected)
+                    self.assertEqual(snapshot(),before)
+                self.assertEqual(replay(),"requested")
+                with self.subTest(stage="requested"):check_receipt("requested")
+                before=snapshot()
+                self.assertEqual(replay(index=1),"unavailable")
+                self.assertEqual(snapshot(),before)
+                self.assertEqual(refunds.approve(tokens[0],self.scope,request),"denied")
+                self.assertEqual(refunds.approve(tokens[1],self.scope,request),"approved")
+                with self.subTest(stage="approved"):check_receipt("approved")
+                self.assertEqual(refunds.execute(tokens[0],self.scope,request,fault="after"),"submitted")
+                with self.subTest(stage="submitted"):check_receipt("submitted")
+                self.assertEqual(refunds.execute(tokens[0],self.scope,request),"settled")
+                with self.subTest(stage="fully settled"):check_receipt("settled")
+                with self.subTest(stage="closed balance new request"):
+                    before=snapshot()
+                    self.assertEqual(replay(rid=new_id(),amount=1),"unavailable")
+                    self.assertEqual(replay(index=1),"unavailable")
+                    self.assertEqual(replay(amount=1000),"conflict")
+                    with self.assertRaises(DomainError):replay(scope=self.other)
+                    self.assertEqual(snapshot(),before)
+                self.assertEqual(self.reg.connection.execute("SELECT count(*) FROM refund_requests").fetchone()[0],1)
+                self.assertEqual(self.reg.connection.execute("SELECT captured_minor,refunded_minor,state FROM payment_intents WHERE id=?",(payment,)).fetchone(),(1001,1001,"refunded"))
+                self.assertEqual(len(self.rail.events()),2)
+                self.assertTrue(self.settle.reconcile(self.rail.events())["reconciled"])
+                before=snapshot()
+                self.epoch+=1000
+                with self.assertRaises(DomainError):replay()
+                self.assertEqual(snapshot(),before)
+
             def test_two_party_partial_refunds_out_of_order_and_replay(self):
                 order,payment=self.prepare_payment()
                 self.assertEqual(self.pay_order(order,payment)["state"],"captured")

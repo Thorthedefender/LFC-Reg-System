@@ -36,10 +36,17 @@ class Refunds:
         if Money(amount,"USD").amount_minor<=0:raise DomainError("INVALID_REFUND_AMOUNT")
         self.require(p,scope,request_id,REQUEST)
         with self.store.transaction() as db:
+            p=self.principal(token);self.require(p,scope,request_id,REQUEST)
             payment=db.execute("SELECT captured_minor,refunded_minor,state FROM payment_intents WHERE id=? AND org_id=? AND event_id=?",(payment_id,scope.org_id,scope.event_id)).fetchone()
-            if not payment or payment[2]!="captured" or amount>payment[0]-payment[1]:return "unavailable"
-            old=db.execute("SELECT payment_id,requester_id,amount_minor FROM refund_requests WHERE id=?",(request_id,)).fetchone()
-            if old:return "requested" if tuple(old)==(payment_id,p.actor_id,amount) else "conflict"
+            if not payment:return "unavailable"
+            # A previously accepted request is an observation of its current
+            # owning state, not admission of a new refund or renewed approval.
+            # Full settlement can consume the balance without erasing that receipt.
+            old=db.execute("SELECT org_id,event_id,payment_id,requester_id,amount_minor,state FROM refund_requests WHERE id=?",(request_id,)).fetchone()
+            if old:
+                if tuple(old[:2])!=(scope.org_id,scope.event_id) or old[3]!=p.actor_id:return "unavailable"
+                return old[5] if (old[2],old[4])==(payment_id,amount) else "conflict"
+            if payment[2]!="captured" or amount>payment[0]-payment[1]:return "unavailable"
             db.execute("INSERT INTO refund_requests VALUES(?,?,?,?,?,?,?,?,?,?,?)",(request_id,payment_id,scope.org_id,scope.event_id,p.actor_id,None,None,amount,0,self.now()+600,"requested"))
             return "requested"
 
