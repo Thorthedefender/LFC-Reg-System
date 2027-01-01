@@ -151,6 +151,37 @@ def run_suite(candidate,staff):
                 self.assertEqual(self.reg.connection.execute("SELECT count(*) FROM lfc_audit_v1").fetchone()[0],audit)
                 self.assertEqual(self.reg.connection.execute("PRAGMA foreign_key_check").fetchall(),[])
 
+            def test_catalog_configuration_exact_retry_after_staff_closure(self):
+                start="2027-01-01T00:00:00.000Z";end="2027-12-01T00:00:00.000Z"
+                def pool(rid,capacity,token=self.admin_token):
+                    return self.admin.pool(token,self.scope,rid,"Synthetic pool",capacity)
+                def tier(rid,price):
+                    return self.admin.tier(self.admin_token,self.scope,rid,self.pool,"Synthetic tier",price,start,end,"verified-attendee")
+                def fee(version,tax,amount):
+                    return self.admin.fee_policy(self.admin_token,self.scope,version,tax,amount)
+                self.assertEqual(fee(1,100,50),"created")
+                hold=self.reserve(self.sales,0,new_id())
+                self.assertEqual(hold["total_minor"],1001)
+                with LocalStore(StoreConfig(self.staff_root,"LFC-Staff-System","test")) as store:
+                    self.assertEqual(StaffRepository(store).transition(StaffScope(self.org,self.scope.event_id),1,"closed"),"updated")
+                self.assertEqual(self.repo.refresh_event(self.scope,self.client,self.repo.event(self.scope)["fetched_at"]),"refreshed")
+                self.assertEqual(self.repo.event(self.scope)["state"],"closed")
+                tables=("ticket_pools","ticket_tiers","fee_policies","ticket_holds","lfc_audit_v1")
+                def records():
+                    return tuple(self.reg.connection.execute("SELECT * FROM "+table+" ORDER BY 1").fetchall() for table in tables)
+                before=records()
+                for name,call in (("pool",lambda:pool(self.pool,1)),("tier",lambda:tier(self.tier,1001)),("fee",lambda:fee(1,100,50))):
+                    with self.subTest(name=name):self.assertEqual(call(),"created")
+                self.assertEqual(pool(new_id(),1),"event-unavailable")
+                self.assertEqual(pool(self.pool,2),"event-unavailable")
+                self.assertEqual(tier(new_id(),1001),"pool-unavailable")
+                self.assertEqual(tier(self.tier,1002),"pool-unavailable")
+                self.assertEqual(fee(2,100,50),"event-unavailable")
+                self.assertEqual(fee(1,200,50),"event-unavailable")
+                with self.assertRaises(DomainError):pool(self.pool,1,"synthetic-invalid")
+                self.assertEqual(records(),before)
+                self.assertEqual(self.reg.connection.execute("PRAGMA foreign_key_check").fetchall(),[])
+
             def test_reservation_exact_retry_holds_after_session_revocation(self):
                 req=new_id();self.assertEqual(self.reserve(self.sales,0,req)["status"],"held")
                 session,access=self.sessions[0]

@@ -62,7 +62,8 @@ def run(candidate):
                             with self.assertRaises(CommunicationError) as malformed:put("pools",new_id(),body,key_id=new_id())
                             self.assertEqual(malformed.exception.status,400)
                             sale={"sale_starts":"2027-01-01T00:00:00.000Z","sale_ends":"2027-01-02T00:00:00.000Z"}
-                            self.assertEqual(put("tiers",tier,{"pool_id":pool,"name":"Synthetic tier","price_minor":1000,"eligibility":"verified-attendee",**sale})["status"],"created")
+                            tier_body={"pool_id":pool,"name":"Synthetic tier","price_minor":1000,"eligibility":"verified-attendee",**sale}
+                            self.assertEqual(put("tiers",tier,tier_body)["status"],"created")
                             coupon={"tier_id":tier,"code":"SAVE10","kind":"basis-points","value":1000,"max_uses":1,**sale}
                             self.assertEqual(put("discounts",discount,coupon)["status"],"created")
                             self.assertEqual(put("discounts",discount,coupon)["status"],"created")
@@ -76,6 +77,21 @@ def run(candidate):
                             with LocalStore(StoreConfig(reg_root,"LFC-Reg-System","test")) as store:
                                 with store.transaction() as db:
                                     db.execute("UPDATE event_refs SET state='closed',revision=2 WHERE org_id=? AND event_id=?",(org,event))
+                            # An unchanged committed pool/tier receipt survives closure;
+                            # no new catalog records or revised quantities are allowed.
+                            for kind,rid,value,change in (
+                                ("pools",pool,body,{"capacity":3}),
+                                ("tiers",tier,tier_body,{"price_minor":2000}),
+                            ):
+                                with self.subTest("exact closed retry",kind=kind):
+                                    self.assertEqual(put(kind,rid,value),{"status":"created","resource_id":rid})
+                                for attempt_id,attempt_body in ((new_id(),value),(rid,{**value,**change})):
+                                    with self.assertRaises(CommunicationError) as held:
+                                        put(kind,attempt_id,attempt_body)
+                                    self.assertEqual(held.exception.status,409)
+                                with self.assertRaises(CommunicationError) as denied:
+                                    put(kind,rid,value,event_id=other)
+                                self.assertEqual(denied.exception.status,403)
                             # A lost response is recoverable, but closure holds all new discounts.
                             self.assertEqual(put("discounts",discount,coupon)["status"],"created")
                             with self.subTest("closed reference refuses a new coupon"):
@@ -87,7 +103,8 @@ def run(candidate):
                             self.assertEqual(changed_closed.exception.status,409)
                         finally:server.shutdown();thread.join(3)
                     with LocalStore(StoreConfig(reg_root,"LFC-Reg-System","test")) as store:
-                        self.assertEqual(store.connection.execute("SELECT capacity FROM ticket_pools").fetchall(),[(2,)])
+                        self.assertEqual(store.connection.execute("SELECT id,capacity FROM ticket_pools").fetchall(),[(pool,2)])
+                        self.assertEqual(store.connection.execute("SELECT id,pool_id,price_minor FROM ticket_tiers").fetchall(),[(tier,pool,1000)])
                         self.assertEqual(store.connection.execute("SELECT id,code,value,max_uses FROM ticket_discounts").fetchall(),[(discount,"SAVE10",1000,1)])
                         self.assertEqual(store.connection.execute("SELECT count(*) FROM lfc_audit_v1").fetchone()[0],3)
         result=unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.loadTestsFromTestCase(PolicyTests))

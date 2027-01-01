@@ -55,10 +55,12 @@ class CatalogAdmin:
             raise DomainError("INVALID_CAPACITY")
         principal=self.require(token,scope,pool_id)
         with self.store.transaction() as db:
+            old=db.execute("SELECT org_id,event_id,name,capacity FROM ticket_pools WHERE id=?",(pool_id,)).fetchone()
+            # Exact immutable acknowledgements do not reopen a closed event.
+            if old and tuple(old)==(scope.org_id,scope.event_id,name,capacity):return "created"
             event=db.execute("SELECT state FROM event_refs WHERE org_id=? AND event_id=?",(scope.org_id,scope.event_id)).fetchone()
             if not event or event[0]!="published":return "event-unavailable"
-            old=db.execute("SELECT org_id,event_id,name,capacity FROM ticket_pools WHERE id=?",(pool_id,)).fetchone()
-            if old:return "created" if tuple(old)==(scope.org_id,scope.event_id,name,capacity) else "conflict"
+            if old:return "conflict"
             db.execute("INSERT INTO ticket_pools VALUES(?,?,?,?,?)",(pool_id,scope.org_id,scope.event_id,name,capacity))
             self.audit(db,principal,scope,pool_id)
             return "created"
@@ -69,11 +71,12 @@ class CatalogAdmin:
             raise DomainError("INVALID_TIER")
         principal=self.require(token,scope,tier_id)
         with self.store.transaction() as db:
-            pool=db.execute("SELECT 1 FROM ticket_pools p JOIN event_refs e ON e.event_id=p.event_id AND e.org_id=p.org_id WHERE p.id=? AND p.org_id=? AND p.event_id=? AND e.state='published'",(pool_id,scope.org_id,scope.event_id)).fetchone()
-            if not pool:return "pool-unavailable"
             values=(scope.org_id,scope.event_id,pool_id,name,price,starts,ends,eligibility)
             old=db.execute("SELECT org_id,event_id,pool_id,name,price_minor,sale_starts,sale_ends,eligibility FROM ticket_tiers WHERE id=?",(tier_id,)).fetchone()
-            if old:return "created" if tuple(old)==values else "conflict"
+            if old and tuple(old)==values:return "created"
+            pool=db.execute("SELECT 1 FROM ticket_pools p JOIN event_refs e ON e.event_id=p.event_id AND e.org_id=p.org_id WHERE p.id=? AND p.org_id=? AND p.event_id=? AND e.state='published'",(pool_id,scope.org_id,scope.event_id)).fetchone()
+            if not pool:return "pool-unavailable"
+            if old:return "conflict"
             db.execute("INSERT INTO ticket_tiers VALUES(?,?,?,?,?,?,?,?,?)",(tier_id,*values))
             self.audit(db,principal,scope,tier_id)
             return "created"
@@ -111,9 +114,10 @@ class CatalogAdmin:
             raise DomainError("INVALID_FEE_POLICY")
         principal=self.require(token,scope,scope.event_id)
         with self.store.transaction() as db:
-            if not db.execute("SELECT 1 FROM event_refs WHERE org_id=? AND event_id=? AND state='published'",(scope.org_id,scope.event_id)).fetchone():return "event-unavailable"
             old=db.execute("SELECT tax_bps,fee_minor FROM fee_policies WHERE org_id=? AND event_id=? AND version=?",(scope.org_id,scope.event_id,version)).fetchone()
-            if old:return "created" if old==(tax_bps,fee_minor) else "conflict"
+            if old and old==(tax_bps,fee_minor):return "created"
+            if not db.execute("SELECT 1 FROM event_refs WHERE org_id=? AND event_id=? AND state='published'",(scope.org_id,scope.event_id)).fetchone():return "event-unavailable"
+            if old:return "conflict"
             previous=db.execute("SELECT coalesce(max(version),0) FROM fee_policies WHERE org_id=? AND event_id=?",(scope.org_id,scope.event_id)).fetchone()[0]
             if version!=previous+1:return "revision-conflict"
             db.execute("INSERT INTO fee_policies VALUES(?,?,?,?,?)",(scope.org_id,scope.event_id,version,tax_bps,fee_minor))
