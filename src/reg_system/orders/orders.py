@@ -56,8 +56,14 @@ class Orders:
         with self.store.transaction() as db:
             self.attendee.assert_live_session(p,secret,client)
             if self._cart(db,scope,cart_id,p.actor_id)!=("open",):return "denied"
-            changed=db.execute("UPDATE cart_items SET active=0 WHERE cart_id=? AND hold_id=? AND active=1",(cart_id,hold_id))
-            if changed.rowcount!=1:return "not-found"
+            row=db.execute("SELECT i.active,h.state FROM cart_items i JOIN ticket_holds h ON h.id=i.hold_id "
+                           "WHERE i.cart_id=? AND i.hold_id=? AND h.actor_id=? AND h.org_id=? AND h.event_id=?",
+                           (cart_id,hold_id,p.actor_id,scope.org_id,scope.event_id)).fetchone()
+            # A lost response may be reconciled only for this exact scoped
+            # cart line: both the removal and release must already exist.
+            if row==(0,"released"):return "removed"
+            if row!=(1,"held"):return "not-found"
+            db.execute("UPDATE cart_items SET active=0 WHERE cart_id=? AND hold_id=? AND active=1",(cart_id,hold_id))
             db.execute("UPDATE ticket_holds SET state='released' WHERE id=? AND actor_id=? AND org_id=? AND event_id=? AND state='held'",(hold_id,p.actor_id,scope.org_id,scope.event_id))
             return "removed"
 

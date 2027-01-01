@@ -170,7 +170,22 @@ def run(candidate,staff_package):
                         self.assertEqual(client.request("GET",pub,timeout=3).value["tiers"][0]["remaining"],2)
                         self.assertEqual(own("cart-create",{"cart_id":cart})["state"],"created")
                         self.assertEqual(own("cart-add",{"cart_id":cart,"hold_id":hold})["state"],"added")
+                        # A removed seat must be released exactly once and a
+                        # lost response must not leave the browser in doubt.
+                        spare=new_id()
+                        self.assertEqual(own("reserve",{**reservation,"request_id":spare})["status"],"held")
+                        self.assertEqual(own("cart-add",{"cart_id":cart,"hold_id":spare})["state"],"added")
+                        self.assertEqual(client.request("GET",pub,timeout=3).value["tiers"][0]["remaining"],1)
+                        removal={"cart_id":cart,"hold_id":spare}
+                        self.assertEqual(own("cart-remove",removal),{"state":"removed"})
+                        self.assertEqual(own("cart-remove",removal),{"state":"removed"})
+                        self.assertEqual(client.request("GET",pub,timeout=3).value["tiers"][0]["remaining"],2)
+                        self.assertEqual(own("cart-remove",{"cart_id":cart,"hold_id":new_id()}),{"state":"not-found"})
+                        self.assertEqual(own("cart-add",removal),{"state":"hold-unavailable"})
+                        self.assertEqual(self.reg.connection.execute("SELECT state FROM ticket_holds WHERE id=?",(spare,)).fetchone(),("released",))
+                        self.assertEqual(self.reg.connection.execute("SELECT active FROM cart_items WHERE hold_id=?",(spare,)).fetchone(),(0,))
                         self.assertEqual(own("checkout",{"cart_id":cart,"order_id":order})["state"],"pending")
+                        with self.assertRaises(CommunicationError):own("cart-remove",removal)
                         self.assertEqual(own("reserve",reservation),{"status":"converted","reservation_id":hold})
                         self.assertEqual(own("test-payment",{"order_id":order,"payment_id":payment})["state"],"captured")
                         self.assertEqual(own("checkout",{"cart_id":cart,"order_id":order})["state"],"confirmed")

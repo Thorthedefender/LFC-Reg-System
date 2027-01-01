@@ -290,6 +290,11 @@ def run_suite(candidate,staff):
                 hold=self.reserve(0);cart=self.cart(0,[hold])
                 session,access=self.sessions[0]
                 self.assertEqual(self.orders.remove(session.secret,access,session.client,self.scope,cart,hold),"removed")
+                self.assertEqual(self.orders.remove(session.secret,access,session.client,self.scope,cart,hold),"removed")
+                unrelated=self.cart(0,[])
+                self.assertEqual(self.orders.remove(session.secret,access,session.client,self.scope,unrelated,hold),"not-found")
+                other,other_access=self.sessions[1]
+                self.assertEqual(self.orders.remove(other.secret,other_access,other.client,self.scope,cart,hold),"denied")
                 self.assertEqual(self.checkout(0,cart,new_id())["state"],"empty")
                 hold2=self.reserve(0);cart2=self.cart(0,[hold2])
                 self.epoch+=301
