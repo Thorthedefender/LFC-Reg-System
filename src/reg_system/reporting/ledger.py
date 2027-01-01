@@ -29,6 +29,17 @@ class LedgerMetrics:
 
     def check_payment(self,db,scope,row,observed):
         payment,order,total,captured,refunded,sequence,state=row
+        # A balanced signed ledger is not enough if its owning order's
+        # scope, attendee, amount, or lifecycle no longer matches settlement.
+        order_state={"pending":"pending","declined":"cancelled",
+                     "captured":"confirmed","refunded":"confirmed"}.get(state)
+        if order_state is None:return False
+        linked=db.execute(
+            "SELECT o.total_minor,o.state FROM payment_intents p JOIN reg_orders o "
+            "ON o.id=p.order_id AND o.org_id=p.org_id AND o.event_id=p.event_id "
+            "AND o.actor_id=p.actor_id WHERE p.id=? AND p.order_id=? AND p.org_id=? AND p.event_id=?",
+            (payment,order,scope.org_id,scope.event_id)).fetchone()
+        if linked is None or tuple(linked)!=(total,order_state):return False
         events=db.execute("SELECT id,kind,amount_minor,sequence,body,signature FROM settlement_events WHERE payment_id=? ORDER BY sequence LIMIT ?",
                           (payment,MAX_RECORDS+1)).fetchall()
         if len(events)>MAX_RECORDS:return False

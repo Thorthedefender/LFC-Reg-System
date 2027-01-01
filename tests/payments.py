@@ -175,13 +175,36 @@ def run(candidate,staff_package):
                         self.assertEqual(row["finance"]["captured_minor"],1001);self.assertTrue(row["finance"]["reconciled"]);self.assertTrue(row["synthetic_only"])
                         self.assertNotIn(order,json.dumps(row));self.assertNotIn(payment,json.dumps(row));self.assertNotIn("Synthetic attendee",json.dumps(row))
                         self.assertEqual(call(self.other.event_id)[0],403);self.assertEqual(call(proof=self.admin_token)[0],403);self.assertEqual(call(method="POST")[0],405)
+                        # The signed payment and balanced postings alone do not
+                        # prove that the owning order agrees with settlement.
+                        with self.reg.transaction() as db:
+                            db.execute("UPDATE reg_orders SET state='cancelled' WHERE id=?",(order,))
+                        code,row=call();self.assertEqual(code,200)
+                        with self.subTest("captured payment on cancelled order"):
+                            self.assertFalse(row["finance"]["reconciled"]);self.assertEqual(row["finance"]["mismatch_count"],1)
+                        with self.reg.transaction() as db:
+                            db.execute("UPDATE reg_orders SET state='confirmed',fee_minor=fee_minor+1,total_minor=total_minor+1 WHERE id=?",(order,))
+                        code,row=call();self.assertEqual(code,200)
+                        with self.subTest("signed capture differs from owning total"):
+                            self.assertFalse(row["finance"]["reconciled"]);self.assertEqual(row["finance"]["mismatch_count"],1)
+                        with self.reg.transaction() as db:
+                            db.execute("UPDATE reg_orders SET fee_minor=fee_minor-1,total_minor=total_minor-1 WHERE id=?",(order,))
+                            original=db.execute("SELECT actor_id FROM reg_orders WHERE id=?",(order,)).fetchone()[0]
+                            other=db.execute("SELECT actor_id FROM attendee_accounts WHERE actor_id!=?",(original,)).fetchone()[0]
+                            db.execute("UPDATE reg_orders SET actor_id=? WHERE id=?",(other,order))
+                        code,row=call();self.assertEqual(code,200)
+                        with self.subTest("owning order actor differs from payment"):
+                            self.assertFalse(row["finance"]["reconciled"]);self.assertEqual(row["finance"]["mismatch_count"],1)
+                        with self.reg.transaction() as db:
+                            db.execute("UPDATE reg_orders SET actor_id=? WHERE id=?",(original,order))
+                        code,row=call();self.assertEqual(code,200);self.assertTrue(row["finance"]["reconciled"])
                         # Deliberately perturb the synthetic ledger to show mismatch, not a false green.
                         with self.reg.transaction() as db:db.execute("UPDATE ledger_postings SET amount_minor=amount_minor+1 WHERE account='synthetic_sales'")
                         code,row=call();self.assertEqual(code,200);self.assertFalse(row["finance"]["reconciled"]);self.assertGreater(row["finance"]["mismatch_count"],0)
                         self.epoch+=120;self.assertEqual(call()[0],403)
                     finally:server.shutdown();thread.join(3)
                 records=[json.loads(r[0]) for r in self.reg.connection.execute("SELECT payload FROM lfc_audit_v1")]
-                self.assertEqual(sum(r["action"]=="reg.owner-summary.read" for r in records),2)
+                self.assertEqual(sum(r["action"]=="reg.owner-summary.read" for r in records),6)
 
             def test_unknown_capture_durable_retry_and_reconciliation(self):
                 order,payment=self.prepare_payment()
