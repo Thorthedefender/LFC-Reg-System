@@ -1,9 +1,9 @@
 {
   "schema_version": 1,
   "provider": "LFC-Staff-System",
-  "artifact_version": "0.1.0-dev.39",
-  "source_commit": "4d14227868c411d67a4b919dd96a0bb06c2449a3",
-  "artifact_sha256": "49923d45257ab102d89b7ab21c4ce9057bbee61334e724280e3f026502808a69",
+  "artifact_version": "0.1.0-dev.40",
+  "source_commit": "78bd4cd7820ab8ec36efa3c9c0e7a52dad7df8a3",
+  "artifact_sha256": "0e4cfb314d310ad5e6e52b0e04557eda8ccbe1b15f429c9d4304c8c968d3f46d",
   "api_version": "1.0.0",
   "contract_sha256": "2cf91d6fa03ead49eaa30ed234845598bf24d5d9744be09709fedb24f493d8fd",
   "capability": "staff.event.reference",
