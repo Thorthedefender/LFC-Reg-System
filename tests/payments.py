@@ -230,6 +230,59 @@ def run(candidate,staff_package):
                 records=[json.loads(r[0]) for r in self.reg.connection.execute("SELECT payload FROM lfc_audit_v1")]
                 self.assertEqual(sum(r["action"]=="reg.owner-summary.read" for r in records),9)
 
+            def test_owner_summary_pending_orders_follow_owning_deadline(self):
+                import ssl,urllib.request,urllib.error
+                from lfc_foundation.permissions import OwnerSummaryAuthority
+                from reg_system.summary import OwnerSummaryProvider,OwnerSummaryServer
+                processing,payment=self.prepare_payment()
+                self.assertEqual(self.pay_order(processing,payment,fault="before")["state"],"pending")
+                unpaid=new_id()
+                self.assertEqual(self.checkout(1,self.cart(1,[self.reserve(1)]),unpaid)["state"],"pending")
+                subject,actor=new_id(),new_id()
+                trust=TrustPolicy("https://summary.synthetic.invalid","lfc-reg-owner-summary-api","service")
+                issuer=SyntheticAuthority(Config(profile="test"),trust,clock=self.clock)
+                token=issuer.issue(subject,"reg.owner-summary.read").access
+                authority=OwnerSummaryAuthority(Config(profile="test"),"LFC-Reg-System",trust,issuer,
+                    ServiceDirectory(trust.issuer,subject,actor),
+                    (Grant(actor,"service",self.org,self.scope.event_id,"reg.owner-summary.read","allow",self.epoch+600),),
+                    clock=self.clock)
+                provider=OwnerSummaryProvider(self.reg_root,authority,self.rail,self.public,profile="test")
+                cert,key=self.root/"cert.pem",self.root/"key.pem"
+                with OwnerSummaryServer(provider,TlsServerPolicy(cert,key),profile="test") as server:
+                    thread=Thread(target=server.serve_forever,daemon=True);thread.start()
+                    try:
+                        opener=urllib.request.build_opener(urllib.request.ProxyHandler({}),urllib.request.HTTPSHandler(context=ssl.create_default_context(cafile=str(cert))))
+                        url=f"https://127.0.0.1:{server.server_port}/internal/owner-summary/v1/orgs/{self.org}/events/{self.scope.event_id}"
+                        def observe():
+                            with opener.open(urllib.request.Request(url,headers={"Authorization":"Bearer "+token}),timeout=3) as response:
+                                self.assertEqual(response.status,200)
+                                return json.load(response)
+                        self.epoch+=299
+                        before=observe()
+                        self.assertEqual(before["pending_orders"],2)
+                        self.assertEqual(before["finance"]["pending_count"],1)
+                        self.assertEqual(self.sales.public_catalog(self.scope)[0]["remaining"],1)
+                        self.epoch+=1
+                        for index,subject in enumerate(self.subjects):
+                            access=self.attendee_issuer.issue(subject,"reg.attendee.read-self reg.order.read-self").access
+                            self.sessions[index]=(self.auth.open_session(access,"website-attendee"),access)
+                        states=[]
+                        for session,access in self.sessions:
+                            rows=self.orders.history(session.secret,access,session.client,self.scope)["orders"]
+                            states.extend(row["state"] for row in rows)
+                        self.assertCountEqual(states,["pending","expired"])
+                        self.assertEqual(self.sales.public_catalog(self.scope)[0]["remaining"],2)
+                        after=observe()
+                        self.assertEqual(after["finance"]["pending_count"],1)
+                        self.assertFalse(after["finance"]["reconciled"])
+                        self.assertEqual(after["finance"]["mismatch_count"],0)
+                        self.assertEqual(after["pending_orders"],1)
+                        # Expiry is an observation, not a read-triggered rewrite.
+                        self.assertEqual(self.reg.connection.execute("SELECT count(*) FROM reg_orders WHERE state='pending'").fetchone()[0],2)
+                        self.assertEqual(self.rail.events(),())
+                        self.assertNotIn(processing,json.dumps(after));self.assertNotIn(unpaid,json.dumps(after))
+                    finally:server.shutdown();thread.join(3)
+
             def test_unknown_capture_durable_retry_and_reconciliation(self):
                 order,payment=self.prepare_payment()
                 self.assertEqual(self.pay_order(order,payment,fault="after")["state"],"pending")

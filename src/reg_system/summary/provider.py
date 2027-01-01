@@ -40,7 +40,13 @@ class OwnerSummaryProvider:
                     result={"provider":"LFC-Reg-System","provider_version":VERSION,"contract_version":"1.0.0","org_id":org,"event_id":event,"as_of":stamp,"reference_state":row[0],"reference_revision":row[1],
                         "attendee_count":count("SELECT count(*) FROM attendees WHERE org_id=? AND event_id=?"),
                         "confirmed_orders":count("SELECT count(*) FROM reg_orders WHERE org_id=? AND event_id=? AND state='confirmed'"),
-                        "pending_orders":count("SELECT count(*) FROM reg_orders WHERE org_id=? AND event_id=? AND state='pending'"),
+                        # Match owning order history/capacity at the same cutoff.
+                        # An expired unpaid order is no longer pending, but an
+                        # unresolved payment intent still holds its reservation.
+                        "pending_orders":db.execute(
+                            "SELECT count(*) FROM reg_orders o WHERE o.org_id=? AND o.event_id=? AND o.state='pending' "
+                            "AND (o.expires_at>? OR EXISTS(SELECT 1 FROM payment_intents p WHERE p.order_id=o.id AND p.state='pending'))",
+                            (org,event,stamp)).fetchone()[0],
                         "badge_count":count("SELECT count(*) FROM badges WHERE org_id=? AND event_id=?"),
                         "checked_in":count("SELECT count(*) FROM badges WHERE org_id=? AND event_id=? AND checked_in_at IS NOT NULL"),
                         "finance":metrics.metrics(scope,db,observed),"synthetic_only":True}
