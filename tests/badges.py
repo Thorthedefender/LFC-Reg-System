@@ -177,6 +177,42 @@ def run(candidate,staff_package):
                                   recent["duplicate_rows"],recent["rejected_rows"]),(4,1,2,1))
                 self.assertTrue(report["record_integrity"])
 
+            def test_scan_deadline_rechecked_after_eligibility(self):
+                from lfc_foundation.values import parse_timestamp
+                badges,issued,staff_token,order,hold=self.setup_badge()
+                original=badges._eligible
+                def finish_eligibility(*args):
+                    result=original(*args)
+                    self.epoch=int(parse_timestamp("2027-01-16T00:00:00.000Z").timestamp())
+                    return result
+                badges._eligible=finish_eligibility
+                audit_before=self.reg.connection.execute("SELECT count(*) FROM lfc_audit_v1").fetchone()[0]
+                scan=new_id()
+                self.assertEqual(badges.scan(staff_token,self.scope,scan,issued["credential"]),"not-admissible")
+                self.assertIsNone(self.reg.connection.execute("SELECT checked_in_at FROM badges WHERE id=?",(issued["badge_id"],)).fetchone()[0])
+                self.assertEqual(self.reg.connection.execute("SELECT result FROM badge_scans WHERE id=?",(scan,)).fetchone(),("not-admissible",))
+                self.assertEqual(self.reg.connection.execute("SELECT count(*) FROM lfc_audit_v1").fetchone()[0],audit_before)
+
+            def test_confirmed_badge_and_scan_share_observation(self):
+                badges,issued,staff_token,order,hold=self.setup_badge()
+                original=badges.audit
+                def delayed_audit(*args,**kwargs):
+                    self.epoch+=2
+                    return original(*args,**kwargs)
+                badges.audit=delayed_audit
+                scan=new_id()
+                self.assertEqual(badges.scan(staff_token,self.scope,scan,issued["credential"]),"confirmed")
+                marker,recorded=self.reg.connection.execute(
+                    "SELECT b.checked_in_at,s.scanned_at FROM badges b JOIN badge_scans s ON s.badge_id=b.id WHERE s.id=?",(scan,)).fetchone()
+                self.assertEqual(marker,recorded)
+                records=[json.loads(row[0]) for row in self.reg.connection.execute("SELECT payload FROM lfc_audit_v1")]
+                self.assertEqual([r["timestamp"] for r in records if r["action"]=="reg.badge.checkin" and r["resource_id"]==issued["badge_id"]],[marker])
+                from reg_system.reporting.admissions import admission_metrics
+                with self.reg.transaction() as db:
+                    result=admission_metrics(db,self.scope,marker)
+                self.assertTrue(result["record_integrity"])
+                self.assertEqual(result["windows"]["all"]["unique_confirmed_badges"],1)
+
             def test_concurrent_scans_admit_once(self):
                 badges,issued,staff_token,order,hold=self.setup_badge()
                 barrier=Barrier(2)

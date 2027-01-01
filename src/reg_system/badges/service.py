@@ -67,8 +67,8 @@ class Badges:
             db.execute("INSERT INTO badges VALUES(?,?,?,?,?,?,?,1,NULL)",(badge,scope.org_id,scope.event_id,order,hold,slot,p.actor_id))
             return self._mint(db,badge,scope,1,event[0])
 
-    def audit(self,db,p,scope,badge,action):
-        SqliteAudit(db,"LFC-Reg-System").append(AuditRecord(new_id(),"LFC-Reg-System",action,p.actor_id,scope.org_id,scope.event_id,badge,new_id(),self.now(),"committed","DOMAIN_COMMITTED"))
+    def audit(self,db,p,scope,badge,action,*,observed=None):
+        SqliteAudit(db,"LFC-Reg-System").append(AuditRecord(new_id(),"LFC-Reg-System",action,p.actor_id,scope.org_id,scope.event_id,badge,new_id(),observed if observed is not None else self.now(),"committed","DOMAIN_COMMITTED"))
 
     def reissue(self,token,scope,badge,request_id):
         parse_id(request_id)
@@ -101,7 +101,7 @@ class Badges:
         with self.store.transaction() as db:
             old=db.execute("SELECT org_id,event_id,actor_id,token_sha256,result FROM badge_scans WHERE id=?",(scan_id,)).fetchone()
             if old:return old[4] if tuple(old[:4])==(scope.org_id,scope.event_id,p.actor_id,fingerprint) else "conflict"
-            result="invalid";audit_badge=None
+            result="invalid";audit_badge=None;recorded=None
             if payload and (payload["org_id"],payload["event_id"])==(scope.org_id,scope.event_id):
                 row=db.execute("SELECT order_id,revision,checked_in_at FROM badges WHERE id=? AND org_id=? AND event_id=?",(badge,scope.org_id,scope.event_id)).fetchone()
                 credential=db.execute("SELECT revision,state,token_sha256 FROM badge_credentials WHERE id=? AND badge_id=?",(payload["credential_id"],badge)).fetchone()
@@ -114,7 +114,13 @@ class Badges:
                 elif not self._eligible(db,scope,row[0]):result="not-admissible"
                 elif row[2] is not None:result="already-confirmed"
                 else:
-                    db.execute("UPDATE badges SET checked_in_at=? WHERE id=? AND checked_in_at IS NULL",(self.now(),badge))
-                    self.audit(db,p,scope,badge,CHECK);result="confirmed"
-            db.execute("INSERT INTO badge_scans VALUES(?,?,?,?,?,?,?,?)",(scan_id,scope.org_id,scope.event_id,p.actor_id,audit_badge,fingerprint,self.now(),result))
+                    # Eligibility reads may cross the admission deadline. Use one
+                    # owning transaction observation for the decision and records.
+                    recorded=self.now()
+                    if not (payload["issued_at"]<=recorded<payload["expires_at"] and event[0]<=recorded<event[1]):
+                        result="not-admissible"
+                    else:
+                        db.execute("UPDATE badges SET checked_in_at=? WHERE id=? AND checked_in_at IS NULL",(recorded,badge))
+                        self.audit(db,p,scope,badge,CHECK,observed=recorded);result="confirmed"
+            db.execute("INSERT INTO badge_scans VALUES(?,?,?,?,?,?,?,?)",(scan_id,scope.org_id,scope.event_id,p.actor_id,audit_badge,fingerprint,recorded if recorded is not None else self.now(),result))
             return result
