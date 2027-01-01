@@ -204,6 +204,69 @@ def run(candidate,staff_package):
                 with self.assertRaises(DomainError):self.settle.ingest(SignedEvent(signed.body,bytes(64)))
                 self.assertEqual(self.settle.ingest(signed),"replayed")
 
+            def _near_order_deadline(self):
+                self.epoch+=299
+                access=self.attendee_issuer.issue(self.subjects[0],"reg.attendee.read-self reg.order.read-self").access
+                self.sessions[0]=(self.auth.open_session(access,"website-attendee"),access)
+
+            def _delayed_reference(self,scope,client,now):
+                # The original exact Staff TLS read succeeds; only its
+                # duration is simulated. The session remains live.
+                result=self._original_refresh(scope,client,now)
+                self.epoch+=1
+                return result
+
+            def test_new_capture_at_deadline_after_staff_reference(self):
+                order,payment=self.prepare_payment()
+                self._near_order_deadline()
+                self._original_refresh=self.pay.repo.refresh_event
+                self.pay.repo.refresh_event=self._delayed_reference
+                self.assertEqual(self.pay_order(order,payment),{"state":"unavailable"})
+                self.assertEqual(self.rail.events(),())
+                self.assertEqual(self.reg.connection.execute("SELECT count(*) FROM payment_intents").fetchone()[0],0)
+                self.assertEqual(self.reg.connection.execute("SELECT count(*) FROM ledger_postings").fetchone()[0],0)
+                self.assertEqual(self.sales.public_catalog(self.scope)[0]["remaining"],3)
+
+            def test_pending_capture_at_deadline_after_staff_reference(self):
+                order,payment=self.prepare_payment()
+                self.assertEqual(self.pay_order(order,payment,fault="before")["state"],"pending")
+                self._near_order_deadline()
+                self._original_refresh=self.pay.repo.refresh_event
+                self.pay.repo.refresh_event=self._delayed_reference
+                self.assertEqual(self.pay_order(order,payment),{"state":"pending","payment_id":payment})
+                self.assertEqual(self.rail.events(),())
+                self.assertEqual(self.reg.connection.execute("SELECT state FROM payment_intents").fetchone()[0],"pending")
+                self.assertEqual(self.reg.connection.execute("SELECT count(*) FROM ledger_postings").fetchone()[0],0)
+                self.assertEqual(self.sales.public_catalog(self.scope)[0]["remaining"],2)
+
+            def test_local_closure_after_reference_observation(self):
+                order,payment=self.prepare_payment()
+                refresh=self.pay.repo.refresh_event
+                observed=self.pay.repo.event
+                from contextlib import contextmanager
+                original_transaction=self.reg.transaction
+                # Inject immediately before the owning capture transaction,
+                # after the published reference observation has returned.
+                armed=[False]
+                def refreshed(scope,client,now):
+                    result=refresh(scope,client,now)
+                    armed[0]=True
+                    return result
+                @contextmanager
+                def transaction():
+                    if armed[0]:
+                        armed[0]=False
+                        with LocalStore(StoreConfig(self.staff_root,"LFC-Staff-System","test")) as store:
+                            self.assertEqual(StaffRepository(store).transition(StaffScope(self.org,self.scope.event_id),1,"closed"),"updated")
+                        self.assertEqual(refresh(self.scope,self.client,"2027-01-15T08:00:01.000Z"),"refreshed")
+                        self.assertEqual(observed(self.scope)["state"],"closed")
+                    with original_transaction() as db:yield db
+                self.pay.repo.refresh_event=refreshed
+                self.reg.transaction=transaction
+                self.assertEqual(self.pay_order(order,payment),{"state":"unavailable"})
+                self.assertEqual(self.rail.events(),())
+                self.assertEqual(self.reg.connection.execute("SELECT count(*) FROM payment_intents").fetchone()[0],0)
+
             def test_unknown_before_expiry_does_not_create_late_capture(self):
                 order,payment=self.prepare_payment()
                 self.assertEqual(self.pay_order(order,payment,fault="before")["state"],"pending")

@@ -26,10 +26,15 @@ class Checkout:
             if observed is not None:self.settlement.ingest(observed)
         fresh=True
         try:
-            fresh=self.repo.refresh_event(scope,self.staff,now) in ("created","refreshed") and self.repo.event(scope)["state"]=="published"
+            fresh=self.repo.refresh_event(scope,self.staff,now) in ("created","refreshed")
         except DomainError:fresh=False
         with self.store.transaction() as db:
             self.attendee.assert_live_session(p,secret,client)
+            # The Staff reference and transaction wait can cross the order
+            # deadline or overlap a newer local event reference. Admission
+            # uses the owning observation, not the pre-refresh timestamp.
+            now=format_timestamp(datetime.fromtimestamp(int(self.clock()),tz=timezone.utc))
+            fresh=fresh and db.execute("SELECT state FROM event_refs WHERE org_id=? AND event_id=?",(scope.org_id,scope.event_id)).fetchone()==("published",)
             order=db.execute("SELECT total_minor,state,expires_at FROM reg_orders WHERE id=? AND org_id=? AND event_id=? AND actor_id=?",(order_id,scope.org_id,scope.event_id,p.actor_id)).fetchone()
             if not order:return {"state":"denied"}
             prior=db.execute("SELECT id,state,total_minor FROM payment_intents WHERE order_id=?",(order_id,)).fetchone()
