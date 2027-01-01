@@ -71,6 +71,16 @@ class LedgerMetrics:
         known={row[0] for row in rows}
         mismatch=sum(not self.check_payment(db,scope,row,observed) for row in rows)
         mismatch+=sum(v[0]["payment_id"] not in known for v in observed.values())
+        # A confirmation with a positive total but no scoped payment intent
+        # has no row in the payment-first reconciliation loop. Count this
+        # owning order discrepancy without treating free or pending orders
+        # as failed payments, or synthesizing a payment record.
+        mismatch+=db.execute(
+            "SELECT count(*) FROM reg_orders o WHERE o.org_id=? AND o.event_id=? "
+            "AND o.state='confirmed' AND o.total_minor>0 AND NOT EXISTS "
+            "(SELECT 1 FROM payment_intents p WHERE p.order_id=o.id "
+            "AND p.org_id=o.org_id AND p.event_id=o.event_id)",
+            (scope.org_id,scope.event_id)).fetchone()[0]
         pending=sum(row[6]=="pending" for row in rows)
         pending_refunds=db.execute("SELECT count(*) FROM refund_requests WHERE org_id=? AND event_id=? AND state IN ('requested','approved','submitted')",(scope.org_id,scope.event_id)).fetchone()[0]
         captured=sum(row[3] for row in rows);refunded=sum(row[4] for row in rows)

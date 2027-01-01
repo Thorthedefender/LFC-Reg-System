@@ -198,13 +198,37 @@ def run(candidate,staff_package):
                         with self.reg.transaction() as db:
                             db.execute("UPDATE reg_orders SET actor_id=? WHERE id=?",(original,order))
                         code,row=call();self.assertEqual(code,200);self.assertTrue(row["finance"]["reconciled"])
+                        # An order with no payment row can't be found by walking
+                        # the settlement ledger. A legitimate free confirmation
+                        # and an ordinary unpaid pending order are not mismatches.
+                        pending_order=new_id()
+                        self.assertEqual(self.checkout(1,self.cart(1,[self.reserve(1)]),pending_order)["state"],"pending")
+                        free_tier=new_id()
+                        self.assertEqual(self.admin.tier(self.admin_token,self.scope,free_tier,self.pool,"Synthetic free tier",0,
+                            "2027-01-01T00:00:00.000Z","2027-12-01T00:00:00.000Z","verified-attendee"),"created")
+                        free_order=new_id()
+                        self.assertEqual(self.checkout(1,self.cart(1,[self.reserve(1,free_tier)]),free_order)["state"],"confirmed")
+                        code,row=call();self.assertEqual(code,200)
+                        self.assertEqual((row["confirmed_orders"],row["pending_orders"]),(2,1))
+                        self.assertTrue(row["finance"]["reconciled"]);self.assertEqual(row["finance"]["mismatch_count"],0)
+                        with self.reg.transaction() as db:
+                            db.execute("UPDATE reg_orders SET state='confirmed' WHERE id=?",(pending_order,))
+                        code,row=call();self.assertEqual(code,200);self.assertEqual(row["confirmed_orders"],3)
+                        with self.subTest("positive-cost confirmation missing payment intent"):
+                            self.assertFalse(row["finance"]["reconciled"]);self.assertEqual(row["finance"]["mismatch_count"],1)
+                        self.assertEqual(row["finance"]["payment_count"],1)
+                        self.assertEqual(row["finance"]["captured_minor"],1001)
+                        self.assertNotIn(pending_order,json.dumps(row));self.assertNotIn(free_order,json.dumps(row))
+                        with self.reg.transaction() as db:
+                            db.execute("UPDATE reg_orders SET state='pending' WHERE id=?",(pending_order,))
+                        code,row=call();self.assertEqual(code,200);self.assertTrue(row["finance"]["reconciled"])
                         # Deliberately perturb the synthetic ledger to show mismatch, not a false green.
                         with self.reg.transaction() as db:db.execute("UPDATE ledger_postings SET amount_minor=amount_minor+1 WHERE account='synthetic_sales'")
                         code,row=call();self.assertEqual(code,200);self.assertFalse(row["finance"]["reconciled"]);self.assertGreater(row["finance"]["mismatch_count"],0)
                         self.epoch+=120;self.assertEqual(call()[0],403)
                     finally:server.shutdown();thread.join(3)
                 records=[json.loads(r[0]) for r in self.reg.connection.execute("SELECT payload FROM lfc_audit_v1")]
-                self.assertEqual(sum(r["action"]=="reg.owner-summary.read" for r in records),6)
+                self.assertEqual(sum(r["action"]=="reg.owner-summary.read" for r in records),9)
 
             def test_unknown_capture_durable_retry_and_reconciliation(self):
                 order,payment=self.prepare_payment()
