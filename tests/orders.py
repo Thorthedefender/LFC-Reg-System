@@ -25,8 +25,15 @@ def run(candidate,staff_package):
         contract=archive.read("staff_system/integration/event-reference-v1.json")
         if sha256(contract).hexdigest()!=pin["contract_sha256"] or contract!=(ROOT/"src/reg_system/integration/event-reference-v1.json").read_bytes():
             raise RuntimeError("Staff contract pin mismatch.")
-    with tempfile.TemporaryDirectory(prefix="lfc-reg-crossrepo-") as artifact_root, verified_foundation(candidate):
-        staff=Path(artifact_root)/"staff.pyz";staff.write_bytes(raw);sys.path.insert(0,str(staff))
+    with tempfile.TemporaryDirectory(prefix="lfc-reg-crossrepo-") as artifact_root:
+        staff=Path(artifact_root)/"staff.pyz";staff.write_bytes(raw)
+        return run_suite(candidate,staff)
+
+
+def run_suite(candidate,staff):
+    """Fixture entry point, only after the caller verifies exact package or source."""
+    with verified_foundation(candidate):
+        sys.path.insert(0,str(staff))
         from lfc_foundation.config import Config
         from lfc_foundation.data import LocalStore,StoreConfig,MigrationRunner,DataError
         from lfc_foundation.identity import SyntheticAuthority,TrustPolicy
@@ -143,6 +150,33 @@ def run(candidate,staff_package):
                 self.assertEqual(self.orders.read(session.secret,access,session.client,self.scope,order),result)
                 self.assertEqual(self.sales.reserve(session.secret,access,session.client,self.scope,hold,self.tier,1)["status"],"converted")
                 self.assertEqual(self.orders.cancel_pending(session.secret,access,session.client,self.scope,order),"cancelled")
+
+            def test_checkout_and_reservation_replay_after_owning_staff_closure(self):
+                self.assertEqual(self.admin.fee_policy(self.admin_token,self.scope,1,0,0),"created")
+                hold=self.reserve(0);cart=self.cart(0,[hold]);order=new_id()
+                first=self.checkout(0,cart,order)
+                self.assertEqual(first["state"],"pending")
+                other_hold=self.reserve(1);other_cart=self.cart(1,[other_hold])
+                with LocalStore(StoreConfig(self.staff_root,"LFC-Staff-System","test")) as staff_store:
+                    repo=StaffRepository(staff_store)
+                    self.assertEqual(repo.transition(StaffScope(self.org,self.scope.event_id),1,"closed"),"updated")
+                def counts():
+                    return tuple(self.reg.connection.execute("SELECT count(*) FROM "+table).fetchone()[0]
+                                 for table in ("ticket_holds","reg_orders","order_lines"))
+                before=counts()
+                # Exact acknowledgement remains available, while a fresh
+                # Staff reference over real TLS closes new checkout and sales.
+                self.assertEqual(self.checkout(0,cart,order),first)
+                self.assertEqual(self.checkout(1,other_cart,new_id())["state"],"event-unavailable")
+                self.assertEqual(self.repo.event(self.scope)["state"],"closed")
+                session,access=self.sessions[0]
+                self.assertEqual(self.sales.reserve(session.secret,access,session.client,self.scope,hold,self.tier,1)["status"],"converted")
+                self.assertEqual(self.sales.reserve(session.secret,access,session.client,self.scope,new_id(),self.tier,1)["status"],"ineligible")
+                self.assertEqual(self.sales.public_catalog(self.scope),[])
+                self.assertEqual(counts(),before)
+                self.assertEqual(self.orders.cancel_pending(session.secret,access,session.client,self.scope,order),"cancelled")
+                self.assertEqual(self.checkout(0,cart,order),dict(first,state="cancelled"))
+                self.assertEqual(counts(),before)
 
             def test_checkout_replay_requires_current_local_session(self):
                 from unittest.mock import patch

@@ -26,8 +26,15 @@ def run(candidate,staff_package):
         contract=archive.read("staff_system/integration/event-reference-v1.json")
         if sha256(contract).hexdigest()!=pin["contract_sha256"] or contract!=(ROOT/"src/reg_system/integration/event-reference-v1.json").read_bytes():
             raise RuntimeError("Staff contract pin mismatch.")
-    with tempfile.TemporaryDirectory(prefix="lfc-reg-crossrepo-") as artifact_root, verified_foundation(candidate):
-        staff=Path(artifact_root)/"staff.pyz";staff.write_bytes(raw);sys.path.insert(0,str(staff))
+    with tempfile.TemporaryDirectory(prefix="lfc-reg-crossrepo-") as artifact_root:
+        staff=Path(artifact_root)/"staff.pyz";staff.write_bytes(raw)
+        return run_suite(candidate,staff)
+
+
+def run_suite(candidate,staff):
+    """Fixture entry point, only after the caller verifies exact package or source."""
+    with verified_foundation(candidate):
+        sys.path.insert(0,str(staff))
         from lfc_foundation.config import Config
         from lfc_foundation.data import LocalStore,StoreConfig,MigrationRunner,DataError
         from lfc_foundation.identity import SyntheticAuthority,TrustPolicy
