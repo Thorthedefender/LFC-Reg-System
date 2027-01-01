@@ -194,6 +194,53 @@ def run(candidate,staff_package):
                 self.assertEqual(reopened.queue.snapshot()[0].status,"confirmed")
                 self.assertEqual(self.reg.connection.execute("SELECT count(*) FROM offline_sync_results").fetchone()[0],1)
 
+            def test_sync_lease_expiry_during_eligibility(self):
+                badges,issued,staff_token,order,hold=self.setup_badge()
+                owner,device,lease,queue,*_=self.provision(badges,staff_token)
+                op=queue.scan(issued["credential"],now=self.epoch)
+                original=badges._eligible
+                def slow_eligibility(*args):
+                    result=original(*args)
+                    self.epoch=lease.expires_at
+                    return result
+                badges._eligible=slow_eligibility
+                adapter=owner.sync_adapter(staff_token,device)
+                before=self.reg.connection.execute("SELECT count(*) FROM lfc_audit_v1").fetchone()[0]
+                outcome=adapter.apply(lease,op,now=op.created_at)
+                self.assertEqual((outcome.status,outcome.code,outcome.revision),("rejected","LEASE_EXPIRED",None))
+                self.assertIsNone(self.reg.connection.execute("SELECT checked_in_at FROM badges").fetchone()[0])
+                self.assertEqual(self.reg.connection.execute("SELECT count(*) FROM badge_scans").fetchone()[0],0)
+                self.assertEqual(self.reg.connection.execute("SELECT count(*) FROM lfc_audit_v1").fetchone()[0],before)
+                self.assertEqual(adapter.apply(lease,op,now=op.created_at),outcome)
+                self.assertEqual(self.reg.connection.execute("SELECT count(*) FROM offline_sync_results").fetchone()[0],1)
+
+            def test_sync_records_one_server_observation_not_device_arrival(self):
+                from unittest.mock import patch
+                from lfc_foundation.diagnostic import SqliteAudit
+                from lfc_foundation.values import parse_timestamp
+                from reg_system.reporting.admissions import admission_metrics
+                badges,issued,staff_token,order,hold=self.setup_badge()
+                owner,device,lease,queue,*_=self.provision(badges,staff_token)
+                op=queue.scan(issued["credential"],now=self.epoch)
+                self.epoch+=30
+                original=SqliteAudit.append
+                def delayed_audit(audit,record):
+                    self.epoch+=2
+                    return original(audit,record)
+                with patch.object(SqliteAudit,"append",delayed_audit):
+                    result=owner.sync_adapter(staff_token,device).apply(lease,op,now=op.created_at)
+                self.assertEqual(result.status,"confirmed")
+                marker,recorded=self.reg.connection.execute("SELECT b.checked_in_at,s.scanned_at FROM badges b JOIN badge_scans s ON b.id=s.badge_id WHERE s.id=?",(op.id,)).fetchone()
+                self.assertEqual(marker,recorded)
+                self.assertEqual(int(parse_timestamp(marker).timestamp()),op.created_at+30)
+                records=[json.loads(row[0]) for row in self.reg.connection.execute("SELECT payload FROM lfc_audit_v1")]
+                self.assertEqual([r["timestamp"] for r in records if r["action"]=="reg.badge.checkin" and r["resource_id"]==issued["badge_id"]],[marker])
+                with self.reg.transaction() as db:report=admission_metrics(db,self.scope,marker)
+                self.assertTrue(report["record_integrity"])
+                self.assertEqual(report["windows"]["all"]["reconciled_confirmed_badges"],1)
+                self.assertEqual(report["windows"]["all"]["direct_confirmed_badges"],0)
+                self.assertFalse(report["arrival_time_verified"])
+
             def test_android_device_lane_and_proof_isolation(self):
                 from reg_system.identity.native_staff import ANDROID_STAFF_AUDIENCE
                 badges,issued,legacy_token,order,hold=self.setup_badge()

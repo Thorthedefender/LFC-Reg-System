@@ -117,10 +117,20 @@ class SyncAdapter:
                 else:
                     active=db.execute("SELECT token_sha256 FROM badge_credentials WHERE badge_id=? AND state='active'",(op.resource_id,)).fetchone()
                     if active==(snapshot[1],):
-                        db.execute("UPDATE badges SET checked_in_at=? WHERE id=? AND checked_in_at IS NULL",(owner.timestamp(),op.resource_id))
-                        SqliteAudit(db,"LFC-Reg-System").append(AuditRecord(new_id(),"LFC-Reg-System",ACTION,p.actor_id,scope.org_id,scope.event_id,op.resource_id,new_id(),owner.timestamp(),"committed","DOMAIN_COMMITTED"))
-                        db.execute("INSERT INTO badge_scans VALUES(?,?,?,?,?,?,?,?)",(op.id,scope.org_id,scope.event_id,p.actor_id,op.resource_id,snapshot[1],owner.timestamp(),"confirmed"))
-                        status,code,revision="confirmed","CONFIRMED",current+1
+                        # Re-observe after eligibility/credential reads. The lease
+                        # must still be active at the owning sync decision, not
+                        # merely when the queued device operation was received.
+                        sync_now=owner.now()
+                        if not lease.active(sync_now) or not lease.issued_at<=op.created_at<=sync_now:
+                            code="LEASE_EXPIRED"
+                        else:
+                            # All committed records describe this server-side
+                            # reconciliation instant, never a claimed arrival.
+                            recorded=format_timestamp(datetime.fromtimestamp(sync_now,tz=timezone.utc))
+                            db.execute("UPDATE badges SET checked_in_at=? WHERE id=? AND checked_in_at IS NULL",(recorded,op.resource_id))
+                            SqliteAudit(db,"LFC-Reg-System").append(AuditRecord(new_id(),"LFC-Reg-System",ACTION,p.actor_id,scope.org_id,scope.event_id,op.resource_id,new_id(),recorded,"committed","DOMAIN_COMMITTED"))
+                            db.execute("INSERT INTO badge_scans VALUES(?,?,?,?,?,?,?,?)",(op.id,scope.org_id,scope.event_id,p.actor_id,op.resource_id,snapshot[1],recorded,"confirmed"))
+                            status,code,revision="confirmed","CONFIRMED",current+1
             result=SyncOutcome(op.id,status,code,revision)
             db.execute("INSERT INTO offline_sync_results VALUES(?,?,?,?,?,?)",(op.id,lease.id,fingerprint,status,code,revision))
             return result
