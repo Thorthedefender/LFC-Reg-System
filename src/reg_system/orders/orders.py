@@ -77,11 +77,16 @@ class Orders:
         row=db.execute(
             "SELECT o.cart_id,o.subtotal_minor,o.discount_minor,o.tax_minor,o.fee_minor,"
             "o.total_minor,o.policy_version,o.expires_at,o.state,"
-            "p.state,p.captured_minor,p.refunded_minor FROM reg_orders o "
+            "p.state,p.captured_minor,p.refunded_minor,p.org_id,p.event_id,p.actor_id,p.total_minor FROM reg_orders o "
             "LEFT JOIN payment_intents p ON p.order_id=o.id "
             "WHERE o.id=? AND o.org_id=? AND o.event_id=? AND o.actor_id=?",
             (order_id,scope.org_id,scope.event_id,actor)).fetchone()
-        return self._order_projection(order_id,row,now,include_payment=include_payment) if row else None
+        if row is None:return None
+        if include_payment and row[9] is not None and tuple(row[12:])!=(scope.org_id,scope.event_id,actor,row[5]):
+            # Payment order_id alone does not establish a coherent owning
+            # settlement. Never return another scope/actor's payment fields.
+            raise DataError("ORDER_RECEIPT_INTEGRITY","Inconsistent owning receipt.")
+        return self._order_projection(order_id,row[:12],now,include_payment=include_payment)
 
     @staticmethod
     def _order_projection(order_id,row,now,*,include_payment=False):

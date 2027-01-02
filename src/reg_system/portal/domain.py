@@ -1,6 +1,7 @@
 """Self-owned attendee views and privacy/registration changes."""
 from datetime import datetime,timezone
 from lfc_foundation.values import format_timestamp,parse_id
+from lfc_foundation.data import DataError
 from ..domain import DomainError
 from ..domain.model import label
 from ..orders import Orders
@@ -29,7 +30,19 @@ class Portal:
         if not order:return None
         payment=order["_receipt_payment"]
         state=order["state"]
-        payment_status=payment[0] if payment else ("not-required" if state=="confirmed" and order["total_minor"]==0 else ("pending" if state=="pending" else "unavailable"))
+        total=order["total_minor"]
+        if payment is None:
+            # Only a genuinely free order may be confirmed without an intent.
+            if state=="confirmed" and total!=0:raise DataError("ORDER_RECEIPT_INTEGRITY","Inconsistent owning receipt.")
+        else:
+            payment_state,captured,refunded=payment
+            coherent=total>0 and (
+                (payment_state=="pending" and state=="pending" and captured==refunded==0)
+                or (payment_state=="declined" and state=="cancelled" and captured==refunded==0)
+                or (payment_state=="captured" and state=="confirmed" and captured==total and 0<=refunded<captured)
+                or (payment_state=="refunded" and state=="confirmed" and captured==refunded==total))
+            if not coherent:raise DataError("ORDER_RECEIPT_INTEGRITY","Inconsistent owning receipt.")
+        payment_status=payment[0] if payment else ("not-required" if state=="confirmed" and total==0 else ("pending" if state=="pending" else "unavailable"))
         captured,refunded=(payment[1],payment[2]) if payment else (0,0)
         items=[dict(zip(("tier_id","label","quantity","subtotal_minor","discount_minor","total_minor"),row[1:],strict=True))
                for row in order["_receipt_lines"]]

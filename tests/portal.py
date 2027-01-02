@@ -281,6 +281,84 @@ def run(candidate,staff_package):
                 self.assertEqual(self.reg.connection.execute("SELECT count(*) FROM privacy_review_receipts").fetchone()[0],2)
                 self.assertEqual(self.reg.connection.execute("SELECT count(*) FROM attendees").fetchone()[0],2)
 
+            def test_receipt_denies_inconsistent_owning_payment_without_mutation(self):
+                self.admin.fee_policy(self.admin_token,self.scope,1,0,0)
+                order=new_id();cart=self.cart(0,[self.reserve(0)])
+                self.assertEqual(self.checkout(0,cart,order)["state"],"pending")
+                signing=Ed25519PrivateKey.generate()
+                rail=SyntheticRail(self.root/"integrity-rail",SecretValue(signing.private_bytes_raw()),profile="test")
+                settlement=Settlement(self.reg,signing.public_key().public_bytes_raw(),profile="test")
+                checkout=Checkout(self.reg,self.auth,settlement,rail,self.client,clock=self.clock)
+                session,access=self.sessions[0]
+                other_actor=self.auth.authenticate(self.sessions[1][1]).actor_id
+                original_actor=self.auth.authenticate(access).actor_id
+                provider=PortalProvider(self.reg_root,self.attendee_trust,self.introspector,profile="test",clock=self.clock)
+                with PortalServer(provider,TlsServerPolicy(self.cert,self.key),profile="test") as server:
+                    thread=Thread(target=server.serve_forever,daemon=True);thread.start()
+                    try:
+                        client=ApiClient(HttpTransport(f"https://127.0.0.1:{server.server_port}",tls_policy=TlsClientPolicy(ca_file=self.cert)),retry=RetryPolicy(attempts=1))
+                        def receipt():
+                            return client.request("POST",f"/attendee/v1/orgs/{self.org}/events/{self.scope.event_id}/orders/{order}/view",payload={"session":session.secret,"client":session.client},authorization="Bearer "+access,timeout=3).value
+                        def snapshot():
+                            return tuple(self.reg.connection.execute("SELECT * FROM "+table+" ORDER BY 1").fetchall() for table in ("reg_orders","order_lines","payment_intents","settlement_events","ledger_postings"))
+                        self.assertFalse(receipt()["receipt_available"])
+                        # Fixture-only contradictory local state; the receipt path
+                        # must not repair, settle or expose unsupported confirmation.
+                        with self.reg.transaction() as db:
+                            db.execute("UPDATE reg_orders SET state='confirmed' WHERE id=?",(order,))
+                        before=snapshot()
+                        with self.subTest(case="confirmed paid order without intent"):
+                            with self.assertRaises(CommunicationError) as denied:receipt()
+                            self.assertEqual(denied.exception.status,503)
+                        self.assertEqual(snapshot(),before)
+                        with self.reg.transaction() as db:
+                            db.execute("UPDATE reg_orders SET state='pending' WHERE id=?",(order,))
+                        self.assertEqual(checkout.pay(session.secret,access,session.client,self.scope,order,new_id())["state"],"captured")
+                        self.assertTrue(receipt()["receipt_available"])
+                        self.assertEqual(receipt()["captured_minor"],1001)
+                        cases=(
+                            ("wrong attendee","actor_id",other_actor,original_actor),
+                            ("wrong payment total","total_minor",1002,1001),
+                            ("partial capture claimed final","captured_minor",1000,1001),
+                            ("refunded state without full refund","state","refunded","captured"),
+                        )
+                        for case,field,bad,good in cases:
+                            with self.subTest(case=case):
+                                with self.reg.transaction() as db:
+                                    db.execute("UPDATE payment_intents SET "+field+"=? WHERE order_id=?",(bad,order))
+                                before=snapshot()
+                                with self.assertRaises(CommunicationError) as denied:receipt()
+                                self.assertEqual(denied.exception.status,503)
+                                self.assertEqual(snapshot(),before)
+                                with self.reg.transaction() as db:
+                                    db.execute("UPDATE payment_intents SET "+field+"=? WHERE order_id=?",(good,order))
+                                self.assertEqual(receipt()["net_paid_minor"],1001)
+                        # Positive path: the original two-party synthetic refund
+                        # workflow remains unchanged, including both partial and full.
+                        from lfc_foundation.identity import SubjectBinding
+                        from reg_system.payments import Refunds
+                        subjects=[new_id(),new_id()];actors=[new_id(),new_id()]
+                        bindings=dict(zip(subjects,actors,strict=True))
+                        trust=self.staff_trust
+                        class Directory:
+                            def resolve(self,issuer,subject):
+                                return SubjectBinding(bindings[subject],"staff",True) if issuer==trust.issuer and subject in bindings else None
+                        grants=tuple(Grant(actor,"staff",self.org,self.scope.event_id,action,"allow",self.epoch+1000) for actor in actors for action in ("reg.refund.request","reg.refund.execute"))
+                        tokens=[self.staff_issuer.issue(subject,"reg.refund.request reg.refund.execute").access for subject in subjects]
+                        refunds=Refunds(self.reg,trust,self.staff_issuer,Directory(),grants,settlement,rail,clock=self.clock)
+                        payment_id=self.reg.connection.execute("SELECT id FROM payment_intents WHERE order_id=?",(order,)).fetchone()[0]
+                        for amount,expected_refunded,expected_state in ((400,400,"captured"),(601,1001,"refunded")):
+                            request=new_id()
+                            self.assertEqual(refunds.request(tokens[0],self.scope,payment_id,request,amount),"requested")
+                            self.assertEqual(refunds.approve(tokens[1],self.scope,request),"approved")
+                            self.assertEqual(refunds.execute(tokens[0],self.scope,request),"settled")
+                            observed=receipt()
+                            self.assertTrue(observed["receipt_available"])
+                            self.assertEqual((observed["payment_status"],observed["captured_minor"],observed["refunded_minor"],observed["net_paid_minor"]),(expected_state,1001,expected_refunded,1001-expected_refunded))
+                        self.assertTrue(settlement.reconcile(rail.events())["reconciled"])
+                        self.assertEqual(self.reg.connection.execute("PRAGMA foreign_key_check").fetchall(),[])
+                    finally:server.shutdown();thread.join(3)
+
             def test_actual_verified_tls_portal_self_scope_and_privacy(self):
                 self.admin.fee_policy(self.admin_token,self.scope,1,0,0)
                 free=new_id();self.admin.tier(self.admin_token,self.scope,free,self.pool,"Free",0,

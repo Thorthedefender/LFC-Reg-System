@@ -303,6 +303,17 @@ def run(candidate,staff_package):
                         self.assertTrue(receipt["receipt_available"]);self.assertEqual(receipt["net_paid_minor"],1001)
                         self.assertEqual(receipt["order_id"],order);self.assertEqual(receipt["items"][0]["label"],"Synthetic tier")
                         self.assertNotIn("actor_id",receipt);self.assertNotIn("payment_id",receipt)
+                        # The native Android route shares the owning receipt check;
+                        # inconsistent amounts are unavailable, not invalid input.
+                        with self.reg.transaction() as db:
+                            db.execute("UPDATE payment_intents SET captured_minor=1000 WHERE order_id=?",(order,))
+                        before=self.reg.connection.execute("SELECT * FROM payment_intents WHERE order_id=?",(order,)).fetchone()
+                        with self.assertRaises(CommunicationError) as denied:own("receipt",order_id=order)
+                        self.assertEqual(denied.exception.status,503)
+                        self.assertEqual(self.reg.connection.execute("SELECT * FROM payment_intents WHERE order_id=?",(order,)).fetchone(),before)
+                        with self.reg.transaction() as db:
+                            db.execute("UPDATE payment_intents SET captured_minor=1001 WHERE order_id=?",(order,))
+                        self.assertEqual(own("receipt",order_id=order)["net_paid_minor"],1001)
                         other=native_issuer.issue(self.subjects[1],"reg.attendee.read-self reg.order.read-self").access
                         other_session=call("session-open",other,{})["session"]
                         with self.assertRaises(CommunicationError):call("receipt",other,{"session":other_session,"order_id":order})
