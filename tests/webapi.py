@@ -185,10 +185,23 @@ def run(candidate,staff_package):
                         self.assertEqual(self.reg.connection.execute("SELECT state FROM ticket_holds WHERE id=?",(spare,)).fetchone(),("released",))
                         self.assertEqual(self.reg.connection.execute("SELECT active FROM cart_items WHERE hold_id=?",(spare,)).fetchone(),(0,))
                         self.assertEqual(own("checkout",{"cart_id":cart,"order_id":order})["state"],"pending")
-                        with self.assertRaises(CommunicationError):own("cart-remove",removal)
+                        # A delayed exact receipt acknowledgement remains read-only
+                        # even if another session already checked out the rest.
+                        before=(self.reg.connection.execute("SELECT * FROM ticket_holds ORDER BY id").fetchall(),
+                                self.reg.connection.execute("SELECT * FROM cart_items ORDER BY hold_id").fetchall(),
+                                self.reg.connection.execute("SELECT * FROM reg_orders ORDER BY id").fetchall(),
+                                self.reg.connection.execute("SELECT * FROM order_lines ORDER BY hold_id").fetchall())
+                        second_session=call("session-open",{})["session"]
+                        self.assertEqual(own("cart-remove",removal,s=second_session),{"state":"removed"})
+                        with self.assertRaises(CommunicationError):own("cart-remove",{"cart_id":cart,"hold_id":hold})
+                        self.assertEqual(before,(self.reg.connection.execute("SELECT * FROM ticket_holds ORDER BY id").fetchall(),
+                                                 self.reg.connection.execute("SELECT * FROM cart_items ORDER BY hold_id").fetchall(),
+                                                 self.reg.connection.execute("SELECT * FROM reg_orders ORDER BY id").fetchall(),
+                                                 self.reg.connection.execute("SELECT * FROM order_lines ORDER BY hold_id").fetchall()))
                         self.assertEqual(own("reserve",reservation),{"status":"converted","reservation_id":hold})
                         self.assertEqual(own("test-payment",{"order_id":order,"payment_id":payment})["state"],"captured")
                         self.assertEqual(own("checkout",{"cart_id":cart,"order_id":order})["state"],"confirmed")
+                        self.assertEqual(own("cart-remove",removal),{"state":"removed"})
                         history=own("history")
                         self.assertEqual(history["orders"][0]["order_id"],order)
                         self.assertEqual(history["orders"][0]["state"],"confirmed")
@@ -201,11 +214,13 @@ def run(candidate,staff_package):
                         s2=self.sessions[1][0].secret
                         self.assertEqual(own("history",access=other_token,s=s2)["orders"],[])
                         self.assertNotEqual(own("profile-current",access=other_token,s=s2)["profile"]["attendee_id"],profile)
+                        with self.assertRaises(CommunicationError):own("cart-remove",removal,access=other_token,s=s2)
                         with self.assertRaises(CommunicationError):own("order-lines",{"order_id":order},access=other_token,s=s2)
                         with self.assertRaises(CommunicationError):own("badge-issue",{"order_id":order,"hold_id":hold,"slot":1},access=other_token,s=s2)
                         with self.assertRaises(CommunicationError):own("test-payment",{"order_id":order,"payment_id":payment,"card":"synthetic prohibited"})
                         self.assertEqual(own("session-close"),{"state":"closed"})
                         with self.assertRaises(CommunicationError):own("history")
+                        with self.assertRaises(CommunicationError):own("cart-remove",removal)
                         with self.assertRaises(CommunicationError):own("reserve",reservation)
                         with self.assertRaises(CommunicationError):own("checkout",{"cart_id":cart,"order_id":order})
                         with self.assertRaises(CommunicationError):own("order-lines",{"order_id":order})

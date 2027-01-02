@@ -285,6 +285,38 @@ def run_suite(candidate,staff):
                 self.assertEqual(self.checkout(0,cart,order)["state"],"expired")
                 self.assertEqual(self.reg.connection.execute("SELECT count(*) FROM reg_orders WHERE id=?",(order,)).fetchone()[0],1)
 
+            def test_removed_cart_line_receipt_after_checkout_and_closure(self):
+                self.admin.fee_policy(self.admin_token,self.scope,1,0,0)
+                removed,kept=self.reserve(0),self.reserve(0)
+                cart=self.cart(0,[removed,kept]);order=new_id()
+                session,access=self.sessions[0]
+                def remove(cart_id,hold_id,scope=self.scope):
+                    return self.orders.remove(session.secret,access,session.client,scope,cart_id,hold_id)
+                self.assertEqual(remove(cart,removed),"removed")
+                record=self.checkout(0,cart,order)
+                self.assertEqual(record["state"],"pending")
+                unrelated=self.cart(0,[])
+                with LocalStore(StoreConfig(self.staff_root,"LFC-Staff-System","test")) as staff_store:
+                    self.assertEqual(StaffRepository(staff_store).transition(StaffScope(self.org,self.scope.event_id),1,"closed"),"updated")
+                def facts():
+                    return [self.reg.connection.execute("SELECT * FROM "+table+" ORDER BY rowid").fetchall()
+                            for table in ("cart_items","ticket_holds","carts","order_lines","reg_orders")]
+                before=facts()
+                self.assertEqual(remove(cart,removed),"removed")
+                self.assertEqual(remove(cart,kept),"denied")
+                self.assertEqual(remove(cart,new_id()),"denied")
+                self.assertEqual(remove(cart,removed,self.other),"denied")
+                self.assertEqual(remove(unrelated,removed),"not-found")
+                other,other_access=self.sessions[1]
+                self.assertEqual(self.orders.remove(other.secret,other_access,other.client,self.scope,cart,removed),"denied")
+                self.assertEqual(facts(),before)
+                self.assertEqual(self.checkout(0,cart,order),record)
+                self.assertEqual(self.orders.cancel_pending(session.secret,access,session.client,self.scope,order),"cancelled")
+                cancelled=facts()
+                self.assertEqual(remove(cart,removed),"removed")
+                self.assertEqual(facts(),cancelled)
+                self.assertEqual(self.reg.connection.execute("SELECT hold_id FROM order_lines WHERE order_id=?",(order,)).fetchall(),[(kept,)])
+
             def test_expired_hold_and_cart_remove(self):
                 self.admin.fee_policy(self.admin_token,self.scope,1,0,0)
                 hold=self.reserve(0);cart=self.cart(0,[hold])
