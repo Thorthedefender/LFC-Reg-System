@@ -55,6 +55,12 @@ class RegRepository:
             raise DomainError("INVALID_RETENTION_REVIEW")
         with self.store.transaction() as db:
             if guard is not None:guard()
+            # Reconcile a same-scope receipt if it committed between the API
+            # read and this insertion. Other IDs and owners still cannot
+            # inherit it; new profiles must pass the event state gate.
+            existing=db.execute("SELECT display_name FROM attendees WHERE org_id=? AND event_id=? AND id=? AND actor_id=?",
+                                (scope.org_id,scope.event_id,attendee_id,actor_id)).fetchone()
+            if existing is not None:return "created" if existing[0]==display_name else "conflict"
             event=db.execute("SELECT state FROM event_refs WHERE org_id=? AND event_id=?",(scope.org_id,scope.event_id)).fetchone()
             if not event or event[0]!="published":
                 return "event-unavailable"

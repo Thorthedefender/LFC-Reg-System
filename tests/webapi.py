@@ -337,6 +337,44 @@ def run(candidate,staff_package):
                         self.assertEqual([r["tier_id"] for r in result["tiers"]],[future])
                     finally:server.shutdown();thread.join(3)
 
+            def test_profile_create_receipt_survives_staff_closure(self):
+                from unittest.mock import patch
+                provider=RegistrationProvider(self.reg_root,self.attendee_trust,self.introspector,self.client,profile="test",clock=self.clock)
+                with RegistrationServer(provider,TlsServerPolicy(self.cert,self.key),profile="test") as server:
+                    thread=Thread(target=server.serve_forever,daemon=True);thread.start()
+                    try:
+                        client=ApiClient(HttpTransport(f"https://127.0.0.1:{server.server_port}",tls_policy=TlsClientPolicy(ca_file=self.cert)),retry=RetryPolicy(attempts=1))
+                        path=f"/attendee/v1/orgs/{self.org}/events/{self.scope.event_id}/registration/"
+                        def call(command,body,access):
+                            return client.request("POST",path+command,payload=body,authorization="Bearer "+access,timeout=3).value
+                        token=self.attendee_issuer.issue(new_id(),"reg.attendee.read-self reg.order.read-self").access
+                        self.assertEqual(call("onboard",{},token),{"state":"verified"})
+                        session=call("session-open",{},token)["session"]
+                        fields={"session":session,"attendee_id":new_id(),"display_name":"Synthetic returning attendee"}
+                        self.assertEqual(call("profile-create",fields,token),{"state":"created"})
+                        before=self.reg.connection.execute("SELECT * FROM attendees ORDER BY id").fetchall()
+                        with LocalStore(StoreConfig(self.staff_root,"LFC-Staff-System","test")) as staff_store:
+                            self.assertEqual(StaffRepository(staff_store).transition(StaffScope(self.org,self.scope.event_id),1,"closed"),"updated")
+                        # First prove the owning reference really returns closed over TLS.
+                        self.assertEqual(self.repo.refresh_event(self.scope,self.client,provider.now()),"refreshed")
+                        self.assertEqual(self.repo.event(self.scope)["state"],"closed")
+                        self.assertEqual(call("profile-create",fields,token),{"state":"created"})
+                        self.assertEqual(call("profile-create",{**fields,"display_name":"Altered name"},token),{"state":"conflict"})
+                        with self.assertRaises(CommunicationError):
+                            call("profile-create",{**fields,"attendee_id":new_id()},token)
+                        # Even an unavailable Staff reference cannot erase an
+                        # authenticated existing profile receipt.
+                        with patch.object(self.client,"reference",side_effect=AssertionError("Unexpected Staff lookup")):
+                            self.assertEqual(call("profile-create",fields,token),{"state":"created"})
+                        other,other_token=self.sessions[1]
+                        with self.assertRaises(CommunicationError):
+                            call("profile-create",{**fields,"session":other.secret},other_token)
+                        self.assertEqual(call("session-close",{"session":session},token),{"state":"closed"})
+                        with self.assertRaises(CommunicationError):
+                            call("profile-create",fields,token)
+                        self.assertEqual(self.reg.connection.execute("SELECT * FROM attendees ORDER BY id").fetchall(),before)
+                    finally:server.shutdown();thread.join(3)
+
             def test_public_outage_and_synthetic_rail_disabled(self):
                 provider=RegistrationProvider(self.reg_root,self.attendee_trust,self.introspector,self.client,profile="test",clock=self.clock)
                 self.assertEqual(provider.public(self.org,self.other.event_id)[0],503)

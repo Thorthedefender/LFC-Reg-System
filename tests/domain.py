@@ -92,6 +92,20 @@ def run(candidate,staff_package):
                 self.assertEqual(self.repo.event(self.scope)["revision"],2)
                 self.assertEqual(self.repo.create_profile(self.scope,new_id(),new_id(),"Synthetic attendee",self.review,self.now),"event-unavailable")
 
+            def test_profile_creation_reconciles_same_scoped_row_under_lock(self):
+                self.refresh();attendee,actor=new_id(),new_id()
+                args=(self.scope,attendee,actor,"Synthetic attendee",self.review,self.now)
+                self.assertEqual(self.repo.create_profile(*args),"created")
+                before=self.reg.connection.execute("SELECT * FROM attendees ORDER BY id").fetchall()
+                self.assertEqual(self.repo.create_profile(*args),"created")
+                self.assertEqual(self.repo.create_profile(self.scope,attendee,actor,"Changed",self.review,self.now),"conflict")
+                with LocalStore(StoreConfig(self.staff_root,"LFC-Staff-System","test")) as store:
+                    self.assertEqual(StaffRepository(store).transition(StaffScope(self.org,self.scope.event_id),1,"closed"),"updated")
+                self.assertEqual(self.repo.refresh_event(self.scope,self.client,"2026-12-22T07:01:00.000Z"),"refreshed")
+                self.assertEqual(self.repo.create_profile(*args),"created")
+                self.assertEqual(self.repo.create_profile(self.scope,attendee,new_id(),"Synthetic attendee",self.review,self.now),"event-unavailable")
+                self.assertEqual(self.reg.connection.execute("SELECT * FROM attendees ORDER BY id").fetchall(),before)
+
             def test_profile_consent_retention_and_isolation(self):
                 self.refresh();attendee,actor=new_id(),new_id()
                 self.assertEqual(self.repo.create_profile(self.scope,attendee,actor,"Synthetic attendee",self.review,self.now),"created")

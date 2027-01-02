@@ -112,14 +112,24 @@ class RegistrationProvider:
                         "AND h.revision=(SELECT max(c.revision) FROM consent_history c WHERE c.attendee_id=h.attendee_id AND c.purpose=h.purpose) ORDER BY h.purpose",(row[0],)).fetchall()
                     return 200,{"profile":view,"consents":[dict(zip(("purpose","policy_version","state","revision"),r)) for r in consents]}
                 if command=="profile-create":
+                    if "reg.attendee.read-self" not in p.scopes:return 403,{"code":"DENIED"}
+                    # Recover the current exact scoped receipt without needing
+                    # a new Staff event observation. Never acknowledge a stale
+                    # local session or another attendee's profile.
+                    try:
+                        with store.transaction():
+                            authority.assert_live_session(p,session,self.client)
+                            existing=repo.profile(scope,body["attendee_id"],p.actor_id)
+                            if existing is not None:
+                                return 200,{"state":"created" if existing["display_name"]==body["display_name"] else "conflict"}
+                    except DataError as exc:
+                        if isinstance(exc.__cause__,DomainError):raise exc.__cause__ from None
+                        raise
+                    # A new profile still requires the owning published event.
                     if repo.refresh_event(scope,self.staff,self.now()) not in ("created","refreshed"):
                         return 503,{"code":"UNAVAILABLE"}
                     ref=repo.event(scope)
                     if not ref or ref["state"]!="published":return 409,{"code":"UNAVAILABLE"}
-                    if "reg.attendee.read-self" not in p.scopes:return 403,{"code":"DENIED"}
-                    existing=repo.profile(scope,body["attendee_id"],p.actor_id)
-                    if existing is not None:
-                        return 200,{"state":"created" if existing["display_name"]==body["display_name"] else "conflict"}
                     # Explicit development-only review schedule; not owner-approved retention.
                     review=format_timestamp(max(parse_timestamp(ref["ends_at"]),parse_timestamp(self.now()))+timedelta(days=90))
                     result=authority.create_profile(*args,body["attendee_id"],body["display_name"],review,self.now())
