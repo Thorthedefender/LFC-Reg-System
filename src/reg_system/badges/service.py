@@ -18,8 +18,12 @@ class Badges:
 
     def now(self):return format_timestamp(datetime.fromtimestamp(int(self.clock()),tz=timezone.utc))
 
+    def _refresh(self,scope):
+        try:return self.repo.refresh_event(scope,self.staff_client,self.now()) in ("created","refreshed")
+        except DomainError:return False
+
     def _fresh(self,scope):
-        try:return self.repo.refresh_event(scope,self.staff_client,self.now()) in ("created","refreshed") and self.repo.event(scope)["state"]=="published"
+        try:return self._refresh(scope) and self.repo.event(scope)["state"]=="published"
         except DomainError:return False
 
     def _eligible(self,db,scope,order,actor=None):
@@ -97,10 +101,19 @@ class Badges:
         except DomainError:pass
         badge=payload["badge_id"] if payload else scope.event_id
         self.staff.require(p,scope,badge,CHECK)
-        if not self._fresh(scope):return "unavailable"
+        if not self._refresh(scope):return "unavailable"
         with self.store.transaction() as db:
+            # The live reference refresh and lock wait can outlast the grant.
+            self.staff.require(p,scope,badge,CHECK)
+            state=db.execute("SELECT state FROM event_refs WHERE org_id=? AND event_id=?",(scope.org_id,scope.event_id)).fetchone()
             old=db.execute("SELECT org_id,event_id,actor_id,token_sha256,result FROM badge_scans WHERE id=?",(scan_id,)).fetchone()
-            if old:return old[4] if tuple(old[:4])==(scope.org_id,scope.event_id,p.actor_id,fingerprint) else "conflict"
+            # A committed scan receipt is historical, not a new admission.
+            # Recover only the exact actor, scope, operation and fingerprint
+            # after a verified terminal event reference; keep new scans held.
+            exact=old and tuple(old[:4])==(scope.org_id,scope.event_id,p.actor_id,fingerprint)
+            if exact and state in (("published",),("closed",),("cancelled",)):return old[4]
+            if state!=("published",):return "unavailable"
+            if old:return "conflict"
             result="invalid";audit_badge=None;recorded=None
             if payload and (payload["org_id"],payload["event_id"])==(scope.org_id,scope.event_id):
                 row=db.execute("SELECT order_id,revision,checked_in_at FROM badges WHERE id=? AND org_id=? AND event_id=?",(badge,scope.org_id,scope.event_id)).fetchone()

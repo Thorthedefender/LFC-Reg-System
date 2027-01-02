@@ -185,6 +185,61 @@ def run(candidate,staff_package):
                         with self.assertRaises(CommunicationError):call(token,"staff")
                         self.assertEqual(call(token),{"status":"confirmed"})
                         self.assertEqual(call(token),{"status":"confirmed"})
+                        with LocalStore(StoreConfig(self.staff_root,"LFC-Staff-System","test")) as store:
+                            self.assertEqual(StaffRepository(store).transition(StaffScope(self.org,self.scope.event_id),1,"cancelled"),"updated")
+                        self.assertEqual(call(token),{"status":"confirmed"})
+                        self.assertEqual(self.reg.connection.execute("SELECT count(*) FROM badge_scans").fetchone(),(1,))
+                    finally:server.shutdown();thread.join(3)
+
+            def test_exact_scan_receipt_after_closure(self):
+                badges,issued,staff_token,order,hold=self.setup_badge()
+                principal=badges.staff.proof(staff_token)
+                subject,actor=new_id(),new_id()
+                trust=self.staff_trust
+                mapping={principal.subject:principal.actor_id,subject:actor}
+                class Directory:
+                    def resolve(self,issuer,subject_id):
+                        return SubjectBinding(mapping[subject_id],"staff",True) if issuer==trust.issuer and subject_id in mapping else None
+                grants=badges.staff.grants+(Grant(actor,"staff",self.org,self.scope.event_id,"reg.badge.checkin","allow",self.epoch+1000),)
+                other_token=self.staff_issuer.issue(subject,"reg.badge.checkin").access
+                provider=DeskProvider(self.reg_root,trust,self.staff_issuer,Directory(),grants,self.client,badges.credential,None,None,profile="test",clock=self.clock)
+                with DeskServer(provider,TlsServerPolicy(self.cert,self.key),profile="test") as server:
+                    thread=Thread(target=server.serve_forever,daemon=True);thread.start()
+                    try:
+                        client=ApiClient(HttpTransport(f"https://127.0.0.1:{server.server_port}",tls_policy=TlsClientPolicy(ca_file=self.cert)),retry=RetryPolicy(attempts=1))
+                        qr=issued["credential"];scan=new_id()
+                        def call(rid,credential=qr,proof=staff_token,scope=self.scope):
+                            return client.request("POST",f"/staff/v1/orgs/{scope.org_id}/events/{scope.event_id}/checkin/{rid}",payload={"credential":credential},authorization="Bearer "+proof,timeout=3).value["status"]
+                        self.assertEqual(call(scan),"confirmed")
+                        def snapshot():
+                            return tuple(self.reg.connection.execute("SELECT * FROM "+table+" ORDER BY 1").fetchall() for table in ("badges","badge_scans","lfc_audit_v1"))
+                        before=snapshot()
+                        with LocalStore(StoreConfig(self.staff_root,"LFC-Staff-System","test")) as store:
+                            self.assertEqual(StaffRepository(store).transition(StaffScope(self.org,self.scope.event_id),1,"closed"),"updated")
+                        self.assertEqual(call(scan),"confirmed")
+                        self.assertEqual(call(new_id()),"unavailable")
+                        self.assertEqual(call(scan,credential=qr+"x"),"unavailable")
+                        self.assertEqual(call(scan,proof=other_token),"unavailable")
+                        with self.assertRaises(CommunicationError):call(scan,scope=self.other)
+                        self.assertEqual(snapshot(),before)
+                        self.assertEqual(self.repo.event(self.scope)["state"],"closed")
+                        # A grant expiring during a real reference fetch is not
+                        # inherited from the earlier request authorization.
+                        original_reference=self.client.reference
+                        starting_epoch=self.epoch
+                        def delayed_reference(scope):
+                            result=original_reference(scope)
+                            self.epoch+=1001
+                            return result
+                        self.client.reference=delayed_reference
+                        with self.assertRaises(CommunicationError):call(scan)
+                        self.assertEqual(snapshot(),before)
+                        self.client.reference=original_reference
+                        self.epoch=starting_epoch
+                        # Reference denial is still not a successful admission receipt.
+                        self.client.token_supplier=lambda:SecretValue(b"unavailable")
+                        self.assertEqual(call(scan),"unavailable")
+                        self.assertEqual(snapshot(),before)
                     finally:server.shutdown();thread.join(3)
 
             def test_actual_tls_staff_desk_full_scope(self):
