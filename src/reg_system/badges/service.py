@@ -27,12 +27,19 @@ class Badges:
         except DomainError:return False
 
     def _eligible(self,db,scope,order,actor=None):
-        row=db.execute("SELECT actor_id,total_minor,state FROM reg_orders WHERE id=? AND org_id=? AND event_id=?",(order,scope.org_id,scope.event_id)).fetchone()
+        # A payment order reference is not enough to establish that it
+        # belongs to the same attendee, convention and exact total. Observe
+        # the owning order and linked intent together under the caller's lock.
+        row=db.execute(
+            "SELECT o.actor_id,o.total_minor,o.state,p.id,p.org_id,p.event_id,p.actor_id,p.total_minor,"
+            "p.captured_minor,p.refunded_minor,p.state FROM reg_orders o LEFT JOIN payment_intents p ON p.order_id=o.id "
+            "WHERE o.id=? AND o.org_id=? AND o.event_id=?",(order,scope.org_id,scope.event_id)).fetchone()
         if not row or row[2]!="confirmed" or (actor is not None and row[0]!=actor):return False
-        if row[1]==0:return True
-        paid=db.execute("SELECT captured_minor,refunded_minor,state FROM payment_intents WHERE order_id=?",(order,)).fetchone()
-        # Conservative test policy: refunds pending or recognized require explicit admission reconciliation.
-        return bool(paid and paid==(row[1],0,"captured") and not db.execute("SELECT 1 FROM refund_requests r JOIN payment_intents p ON p.id=r.payment_id WHERE p.order_id=? AND r.state='submitted'",(order,)).fetchone())
+        if row[1]==0:return row[3] is None
+        if row[3] is None or tuple(row[4:])!=(scope.org_id,scope.event_id,row[0],row[1],row[1],0,"captured"):return False
+        # Preserve the existing refund/admission policy. This is not a
+        # settlement or ledger repair; a submitted refund holds admission.
+        return not db.execute("SELECT 1 FROM refund_requests WHERE payment_id=? AND state='submitted'",(row[3],)).fetchone()
 
     def _payload(self,badge,credential,scope,rev,issued,expires):
         return {"profile":"test","version":1,"badge_id":badge,"credential_id":credential,"org_id":scope.org_id,

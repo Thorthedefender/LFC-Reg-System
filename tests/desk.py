@@ -242,6 +242,99 @@ def run(candidate,staff_package):
                         self.assertEqual(snapshot(),before)
                     finally:server.shutdown();thread.join(3)
 
+            def test_badge_lifecycle_requires_coherent_owning_payment(self):
+                from reg_system.webapi import RegistrationProvider,RegistrationServer
+                badges,free_badge,staff_token,free_order,free_hold=self.setup_badge()
+                session,access=self.sessions[0]
+                hold=new_id()
+                self.assertEqual(self.sales.reserve(session.secret,access,session.client,self.scope,hold,self.tier,2)["status"],"held")
+                order=new_id()
+                self.assertEqual(self.checkout(0,self.cart(0,[hold]),order)["state"],"pending")
+                sign=Ed25519PrivateKey.generate()
+                rail=SyntheticRail(self.root/"badge-eligibility-rail",SecretValue(sign.private_bytes_raw()),profile="test")
+                settlement=Settlement(self.reg,sign.public_key().public_bytes_raw(),profile="test")
+                payment=new_id()
+                self.assertEqual(Checkout(self.reg,self.auth,settlement,rail,self.client,clock=self.clock).pay(
+                    session.secret,access,session.client,self.scope,order,payment)["state"],"captured")
+                attendee=self.auth.authenticate(access).actor_id
+                other_actor=self.auth.authenticate(self.sessions[1][1]).actor_id
+                principal=badges.staff.proof(staff_token)
+                desk=DeskProvider(self.reg_root,self.staff_trust,self.staff_issuer,
+                    BadgeDirectory(principal.issuer,principal.subject,principal.actor_id),badges.staff.grants,
+                    self.client,badges.credential,None,None,profile="test",clock=self.clock)
+                registration=RegistrationProvider(self.reg_root,self.attendee_trust,self.introspector,self.client,
+                    badge_credential=badges.credential,profile="test",clock=self.clock)
+                with DeskServer(desk,TlsServerPolicy(self.cert,self.key),profile="test") as staff_server, RegistrationServer(registration,TlsServerPolicy(self.cert,self.key),profile="test") as web_server:
+                    servers=(staff_server,web_server)
+                    threads=[Thread(target=server.serve_forever,daemon=True) for server in servers]
+                    for thread in threads:thread.start()
+                    try:
+                        clients=[ApiClient(HttpTransport(f"https://127.0.0.1:{server.server_port}",tls_policy=TlsClientPolicy(ca_file=self.cert)),retry=RetryPolicy(attempts=1)) for server in servers]
+                        def issue(order_id=order,hold_id=hold,slot=1):
+                            return clients[1].request("POST",f"/attendee/v1/orgs/{self.org}/events/{self.scope.event_id}/registration/badge-issue",
+                                payload={"session":session.secret,"order_id":order_id,"hold_id":hold_id,"slot":slot},authorization="Bearer "+access,timeout=3).value
+                        def call(action,resource,body):
+                            return clients[0].request("POST",f"/staff/v1/orgs/{self.org}/events/{self.scope.event_id}/{action}/{resource}",payload=body,authorization="Bearer "+staff_token,timeout=3).value
+                        issued=issue()
+                        self.assertEqual(issued["revision"],1)
+                        def immutable():
+                            return tuple(self.reg.connection.execute("SELECT * FROM "+name+" ORDER BY 1").fetchall()
+                                for name in ("badges","badge_credentials","badge_reissues","reg_orders","payment_intents","settlement_events","ledger_postings","lfc_audit_v1"))
+                        for label,column,bad,good in (("payment belongs to other attendee","actor_id",other_actor,attendee),
+                                                       ("payment total differs","total_minor",2003,2002)):
+                            with self.reg.transaction() as db:
+                                db.execute("UPDATE payment_intents SET "+column+"=? WHERE id=?",(bad,payment))
+                            try:
+                                before=immutable()
+                                with self.subTest(case=label,operation="issue existing"):
+                                    with self.assertRaises(CommunicationError):issue()
+                                    self.assertEqual(immutable(),before)
+                                with self.subTest(case=label,operation="issue new slot"):
+                                    with self.assertRaises(CommunicationError):issue(slot=2)
+                                    self.assertEqual(immutable(),before)
+                                with self.subTest(case=label,operation="scan"):
+                                    self.assertEqual(call("checkin",new_id(),{"credential":issued["credential"]})["status"],"not-admissible")
+                                    self.assertEqual(immutable(),before)
+                                with self.subTest(case=label,operation="reissue"):
+                                    with self.assertRaises(CommunicationError):call("reissue",issued["badge_id"],{"request_id":new_id()})
+                                    self.assertEqual(immutable(),before)
+                            finally:
+                                with self.reg.transaction() as db:
+                                    db.execute("UPDATE payment_intents SET "+column+"=? WHERE id=?",(good,payment))
+                        # A free registration with a contradictory positive-value
+                        # intent is not a genuinely free order. Fixture only.
+                        wrong=new_id()
+                        with self.reg.transaction() as db:
+                            db.execute("INSERT INTO payment_intents VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                                (wrong,self.org,self.scope.event_id,free_order,attendee,1,0,0,0,"pending",new_id()))
+                        try:
+                            before=immutable()
+                            with self.subTest(case="free registration with unexpected intent"):
+                                with self.assertRaises(CommunicationError):issue(free_order,free_hold)
+                                self.assertEqual(immutable(),before)
+                                self.assertEqual(call("checkin",new_id(),{"credential":free_badge["credential"]})["status"],"not-admissible")
+                                self.assertEqual(immutable(),before)
+                                with self.assertRaises(CommunicationError):call("reissue",free_badge["badge_id"],{"request_id":new_id()})
+                                self.assertEqual(immutable(),before)
+                        finally:
+                            with self.reg.transaction() as db:
+                                db.execute("DELETE FROM payment_intents WHERE id=?",(wrong,))
+                        # Restore coherent fixture only; no owning path repairs payment.
+                        self.assertTrue(issue()==issued,"Original credential identity not preserved")
+                        second=issue(slot=2)
+                        self.assertNotEqual(second["badge_id"],issued["badge_id"])
+                        self.assertEqual(call("checkin",new_id(),{"credential":issued["credential"]})["status"],"confirmed")
+                        replacement=call("reissue",issued["badge_id"],{"request_id":new_id()})
+                        self.assertEqual(replacement["revision"],2)
+                        self.assertEqual(call("checkin",new_id(),{"credential":replacement["credential"]})["status"],"already-confirmed")
+                        self.assertTrue(issue(free_order,free_hold)==free_badge,"Free credential identity not preserved")
+                        self.assertEqual(self.reg.connection.execute("SELECT count(*) FROM badge_scans WHERE result='not-admissible'").fetchone(),(3,))
+                        self.assertTrue(settlement.reconcile(rail.events())["reconciled"])
+                        self.assertEqual(self.reg.connection.execute("PRAGMA foreign_key_check").fetchall(),[])
+                    finally:
+                        for server,thread in zip(servers,threads):
+                            server.shutdown();thread.join(3)
+
             def test_actual_tls_staff_desk_full_scope(self):
                 badges,issued,staff_token,order,hold=self.setup_badge()
                 # Separate paid test order for real signed refund flow.
